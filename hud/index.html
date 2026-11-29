@@ -13,7 +13,7 @@
 <style>
 /* Layout: a fixed 1920×1080 holographic HUD, centred in the window (a smaller window scales the
    whole stage down; phones get a single stacked column).
-   Five columns: atmosphere | airspace radar + network | clock, battery core, flows, 24 h energy
+   Five columns: atmosphere | airspace radar (optionally over a satellite picture) + network | clock, battery core, flows, 24 h energy
    trace | perimeter + outside world | alert log + voice. Ticker along the bottom.
    Columns have a fixed height: a panel whose content doesn't fit fades out at the bottom.
    One deliberate dark look; motion is ambient and respects reduced-motion. */
@@ -108,6 +108,17 @@ header.bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 
 .list li.plain { grid-template-columns: minmax(0, 1fr); }
 .sub-h { font: 0.64rem var(--f-data); letter-spacing: 0.18em; color: var(--muted); margin: 7px 0 3px; text-transform: uppercase; }
 .warn-text { color: var(--amber); } .crit-text { color: var(--red); } .ok-text { color: var(--green); }
+/* servers (daily patch check): two compact columns, worst first */
+.sub-h.split { display: flex; justify-content: space-between; gap: 8px; }
+.sub-h.split span + span { letter-spacing: 0.06em; text-transform: none; }
+.hosts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.host { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: 7px; font-size: 0.78rem; padding: 1.5px 0; color: var(--muted); }
+.host i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); opacity: .75; }
+.host span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host b { font: 500 0.72rem var(--f-data); font-variant-numeric: tabular-nums; color: var(--green); opacity: .8; }
+.host.warn i { background: var(--amber); opacity: 1; } .host.warn b { color: var(--amber); opacity: 1; } .host.warn { color: var(--text); }
+.host.crit i { background: var(--red); opacity: 1; box-shadow: 0 0 8px var(--red); } .host.crit, .host.crit b { color: var(--red); opacity: 1; }
+.hosts-key { font: 0.6rem var(--f-data); color: var(--muted); opacity: .8; margin-top: 5px; }
 .none { color: var(--muted); font-size: 0.8rem; }
 .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -159,6 +170,36 @@ header.bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 
 
 #radar { width: 100%; aspect-ratio: 1; max-width: 300px; display: block; margin: 4px auto 10px; flex: none; }
 
+/* camera picture of the latest person alert (Perimeter), on show until it expires; earlier ones small */
+.sight { flex: none; margin: 0 0 8px; }
+.sight .sub-h { margin-top: 0; }
+.sight .shot { display: block; width: 100%; padding: 0; border: 1px solid var(--line-hot); background: #010509;
+               position: relative; overflow: hidden; cursor: zoom-in; }
+.sight .shot img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; }
+.sight .shot:focus-visible, .viewer button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.sight .cap { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font: 0.72rem var(--f-data); color: var(--muted); }
+.sight .cap b, .viewer .cap b { color: var(--cyan); font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
+.sight .earlier { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 7px; }
+.sight .earlier .shot { border-color: var(--line); }
+.sight .earlier span { display: block; margin-top: 2px; font-size: 0.7rem; line-height: 1.2;
+                       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sight .earlier span + span { margin-top: 0; font: 0.6rem var(--f-data); color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  /* a picture that arrives while the page is open develops top to bottom behind a scan line, once */
+  .sight .shot.new img { animation: develop 1.2s cubic-bezier(.2,.8,.2,1) both; }
+  .sight .shot.new::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--cyan);
+    box-shadow: 0 0 14px var(--cyan); animation: sweep 1.2s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes develop { from { clip-path: inset(0 0 100% 0); filter: brightness(1.7) saturate(.2); } to { clip-path: inset(0); } }
+  @keyframes sweep { from { top: 0; opacity: 1; } 90% { opacity: 1; } to { top: 100%; opacity: 0; } }
+}
+/* the same picture large: outside the scaled stage, so it uses the whole window */
+.viewer { position: fixed; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 12px;
+          padding: 20px; background: rgba(2, 7, 12, 0.92); cursor: zoom-out; }
+.viewer img { display: block; max-width: min(100%, 1600px); max-height: calc(100vh - 110px); width: auto; height: auto;
+              border: 1px solid var(--line-hot); box-shadow: 0 0 40px rgba(110,214,255,.18); }
+.viewer .cap { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; justify-content: center;
+               font: 0.8rem var(--f-data); color: var(--muted); }
+
 footer.foot { grid-column: 1 / -1; display: grid; gap: 4px; position: relative; padding-top: 6px; }
 footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px;
   background: linear-gradient(90deg, transparent, var(--line-hot), transparent); }
@@ -201,6 +242,9 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
   .dial .soc { font-size: clamp(2.4rem, 11vw, 3.6rem); }
   .centre { order: -1; align-content: start; }
 }
+.coverage {font:12px system-ui;color:#b5d8df;position:relative;z-index:4;margin:3px 0}
+.coverage summary {cursor:pointer}.coverage[open] div {background:#0a1821;padding:8px;max-height:140px;overflow:auto}
+#p-phones[hidden]{display:none} #p-phones{max-height:46%} #p-phones #phones{overflow:auto;mask-image:none;-webkit-mask-image:none} .phone-card{border:1px solid var(--line);padding:6px 8px;margin:4px 0}.phone-card h3{margin:0 0 3px;color:var(--cyan);font-size:.82rem}.phone-field{font-size:.74rem;line-height:1.4}.phone-card+.phone-card{margin-top:6px}
 </style>
 </head>
 <body>
@@ -219,7 +263,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
 
   <div class="col l">
     <section class="panel keep" id="p-airspace"><h2>Airspace <span>3 mi</span></h2><canvas id="radar" aria-label="Airspace radar"></canvas><div class="body" id="airspace"></div><div class="porta" id="rfline" hidden></div></section>
-    <section class="panel" id="p-network"><h2>Network</h2><div class="body" id="network"></div></section>
+    <section class="panel" id="p-network"><h2>Network and Infrastructure</h2><div class="body" id="network"></div></section>
   </div>
 
   <div class="centre">
@@ -260,7 +304,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
   </div>
 
   <div class="col r">
-    <section class="panel" id="p-security"><h2>Perimeter</h2><div class="body" id="security"></div></section>
+    <section class="panel" id="p-security"><h2>Perimeter</h2><div class="sight" id="sight" hidden></div><div class="body" id="security"></div></section>
     <section class="panel" id="p-outside"><h2>Outside world</h2><div class="body" id="outside"></div></section>
   </div>
 
@@ -275,6 +319,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
         <span class="none" id="arm-note"></span>
       </div>
     </section>
+    <section class="panel" id="p-phones" hidden><h2>Paired phones</h2><div class="body" id="phones" tabindex="0" role="region" aria-label="Paired device status"></div></section>
     <section class="panel" id="p-alerts"><h2>Alert log <span>24 h</span></h2><div class="body" id="alerts"></div></section>
   </div>
 
@@ -287,6 +332,11 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
 <div id="gate" class="gate" hidden>
   <div class="brand"><span class="dot"></span><span class="brand-name">HEARTH</span></div>
   <div id="gate-msg">Connecting…</div>
+</div>
+
+<div id="viewer" class="viewer" hidden role="dialog" aria-modal="true" aria-label="Camera picture">
+  <img id="viewer-img" alt="">
+  <div class="cap"><b id="viewer-cam"></b><span id="viewer-when"></span><button type="button" class="arm" id="viewer-close">Close</button></div>
 </div>
 
 <script>
@@ -349,14 +399,53 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
   }
 
   // airspace radar
-  var blips = [];
+  var blips = [], radarMap = null, radarMapFile = null, radarMapRetry = 0, getMap = null;
+  // status.radar_map: a north-up satellite picture centred on the house whose edges are `miles` away.
+  // It is softened once (mostly grey, darker, pulled toward the display's blue) and then lies under the radar.
+  function loadRadarMap(info) {
+    if (!info || !info.file) { radarMap = null; radarMapFile = null; return; }
+    if (info.file === radarMapFile) { if (radarMap) radarMap.opacity = info.opacity; return; }
+    if (!getMap || Date.now() < radarMapRetry) return;
+    radarMapFile = info.file;
+    var failed = function () { radarMapFile = null; radarMapRetry = Date.now() + 60000; };
+    getMap(info).then(function (url) {
+      var img = new Image();
+      img.onload = function () {
+        var n = Math.min(img.naturalWidth, img.naturalHeight, 768), c = document.createElement("canvas");
+        c.width = c.height = n;
+        var g = c.getContext("2d");
+        g.drawImage(img, 0, 0, n, n);
+        var d = g.getImageData(0, 0, n, n), px = d.data;
+        for (var i = 0; i < px.length; i += 4) {
+          var l = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+          px[i] = (l * 0.7 + px[i] * 0.3) * 0.7; px[i + 1] = (l * 0.7 + px[i + 1] * 0.3) * 0.9; px[i + 2] = Math.min(255, (l * 0.7 + px[i + 2] * 0.3) * 1.1);
+        }
+        g.putImageData(d, 0, 0);
+        radarMap = { canvas: c, miles: info.miles || 3, opacity: info.opacity == null ? 0.65 : info.opacity };
+        if (/^blob:/.test(url)) URL.revokeObjectURL(url);
+      };
+      img.onerror = failed;
+      img.src = url;
+    }, failed);
+  }
   function drawRadar(t) {
     var f = fit($("radar")), ctx = f[0], w = f[1], h = f[2], cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 4;
     ctx.clearRect(0, 0, w, h);
-    ctx.strokeStyle = "rgba(110,214,255,.25)"; ctx.lineWidth = 1;
+    if (radarMap) {
+      var mr = R * radarMap.miles / 3;                        // the radar's rim is 3 miles out
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip();
+      ctx.globalAlpha = radarMap.opacity; ctx.drawImage(radarMap.canvas, cx - mr, cy - mr, 2 * mr, 2 * mr);
+      ctx.globalAlpha = 1;                                    // darker toward the rim: the outer ring and labels stay readable
+      var vg = ctx.createRadialGradient(cx, cy, R * 0.5, cx, cy, R);
+      vg.addColorStop(0, "rgba(2,7,12,0)"); vg.addColorStop(1, "rgba(2,7,12,.5)");
+      ctx.fillStyle = vg; ctx.fillRect(cx - R, cy - R, 2 * R, 2 * R);
+      ctx.restore();
+    }
+    ctx.strokeStyle = radarMap ? "rgba(110,214,255,.42)" : "rgba(110,214,255,.25)"; ctx.lineWidth = 1;
     [1, 2, 3].forEach(function (m) { ctx.beginPath(); ctx.arc(cx, cy, R * m / 3, 0, 7); ctx.stroke(); });
     ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
-    ctx.fillStyle = "rgba(126,164,182,.8)"; ctx.font = "10px IBM Plex Mono, monospace";
+    ctx.fillStyle = radarMap ? "rgba(220,245,255,.9)" : "rgba(126,164,182,.8)"; ctx.font = "10px IBM Plex Mono, monospace";
     ctx.fillText("N", cx - 3, cy - R + 11); ctx.fillText("1", cx + R / 3 - 7, cy - 4); ctx.fillText("2", cx + 2 * R / 3 - 7, cy - 4);
     ctx.fillText("3 mi", cx + R - 28, cy - 4);
     var ds = Math.max(1, R / 116);   // dots grow with the radar (designed at 240 px)
@@ -577,11 +666,119 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
         $("arm").setAttribute("aria-pressed", "false"); $("arm").textContent = "Tap to enable voice"; });
   }
 
+  // ---------- camera pictures (person alerts) ----------
+  // status.shots: newest first, each {id, slot, camera, at, until, time}. A picture is on show until
+  // `until`; the page enforces that itself, so it also goes away when no new data arrives.
+  var getShot = null, shotUrls = {}, shotBusy = {}, shotBad = {}, shotList = [], shotKey = null, shotKnown = null,
+      viewing = null, viewerFrom = null;
+  function ago(at) { var m = Math.max(0, Math.round((Date.now() / 1000 - at) / 60)); return m < 1 ? "just now" : m + " min ago"; }
+  function shotAlt(x) { return "Person on the " + x.camera + " camera at " + x.time; }
+  function openViewer(x, from) {
+    viewing = x.id; viewerFrom = from || null;
+    $("viewer-img").src = shotUrls[x.id]; $("viewer-img").alt = shotAlt(x);
+    $("viewer-cam").textContent = x.camera; $("viewer-when").textContent = x.time + " · " + ago(x.at);
+    $("viewer").hidden = false; $("viewer-close").focus();
+  }
+  function closeViewer() {
+    if (!viewing) return;
+    viewing = null; $("viewer").hidden = true; $("viewer-img").removeAttribute("src");
+    if (viewerFrom && document.contains(viewerFrom)) viewerFrom.focus();
+  }
+  $("viewer").addEventListener("click", closeViewer);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeViewer(); });
+  function shotButton(x, fresh) {
+    var b = document.createElement("button"), img = document.createElement("img");
+    b.type = "button"; b.className = "shot" + (fresh ? " new" : ""); b.setAttribute("aria-label", "Enlarge: " + shotAlt(x));
+    img.alt = ""; img.src = shotUrls[x.id];
+    img.onerror = function () { shotBad[x.id] = true; delete shotUrls[x.id]; paintShots(); };   // gone on the server
+    b.appendChild(img);
+    b.addEventListener("click", function () { openViewer(x, b); });
+    return b;
+  }
+  function paintShots() {
+    var now = Date.now() / 1000, box = $("sight");
+    Object.keys(shotUrls).forEach(function (id) {                 // forget pictures that are no longer on show
+      if (shotList.some(function (x) { return x.id === id && x.until > now; })) return;
+      if (/^blob:/.test(shotUrls[id])) URL.revokeObjectURL(shotUrls[id]);
+      delete shotUrls[id];
+    });
+    var have = shotList.filter(function (x) { return x.until > now && shotUrls[x.id]; }).slice(0, 4);
+    if (viewing && !have.some(function (x) { return x.id === viewing; })) closeViewer();
+    var key = have.map(function (x) { return x.id; }).join(",");
+    if (key !== shotKey) {
+      shotKey = key; box.hidden = !have.length; box.replaceChildren();
+      if (have.length) {
+        var top = have[0], head = document.createElement("div"), cap = document.createElement("div");
+        head.className = "sub-h"; head.textContent = "Person on camera";
+        cap.className = "cap"; cap.appendChild(document.createElement("b")).textContent = top.camera;
+        cap.appendChild(document.createElement("span"));
+        box.appendChild(head); box.appendChild(shotButton(top, !shotKnown[top.id])); box.appendChild(cap);
+        shotKnown[top.id] = true;
+        if (have.length > 1) {
+          var grid = document.createElement("div"); grid.className = "earlier";
+          have.slice(1).forEach(function (x) {
+            var cell = document.createElement("div"); cell.appendChild(shotButton(x, false));
+            cell.appendChild(document.createElement("span")).textContent = x.camera;
+            cell.appendChild(document.createElement("span")).textContent = x.time;
+            grid.appendChild(cell); shotKnown[x.id] = true; });
+          box.appendChild(grid);
+        }
+      }
+      markOverflow();
+    }
+    if (have.length) box.querySelector(".cap span").textContent = have[0].time + " · " + ago(have[0].at);
+  }
+  function renderShots(s) {
+    var now = Date.now() / 1000;
+    shotList = s.shots || [];
+    if (shotKnown === null) { shotKnown = {}; shotList.forEach(function (x) { shotKnown[x.id] = true; }); }   // already out when the page opened: no entrance
+    if (getShot) shotList.forEach(function (x) {
+      if (shotUrls[x.id] || shotBusy[x.id] || shotBad[x.id] || x.until <= now) return;
+      shotBusy[x.id] = true;
+      getShot(x).then(function (url) { shotUrls[x.id] = url; }, function () {})   // not there yet: the next status tries again
+        .then(function () { delete shotBusy[x.id]; paintShots(); });
+    });
+    paintShots();
+  }
+  setInterval(paintShots, 15000);
+
   // ---------- render ----------
   var last = null, booted = false, shownName = null;
+  function renderPhones(s) {
+    var panel=$("p-phones"), box=$("phones"), phones=s.phones;
+    panel.hidden=window.JARVIS_SOURCE==="ws";
+    if(panel.hidden){box.textContent="";return}
+    if(!Array.isArray(phones)){box.textContent="Phone status unavailable in this snapshot.";return}
+    var now=Date.now()/1000, stale=now-s.generated_at>Math.max(90,(s.portal_refresh_seconds||60)*2+15);
+    function time(t){return new Date(t*1000).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+    function field(parent,k,v){var p=document.createElement("div");p.className="phone-field";p.textContent=k+" · "+v;parent.appendChild(p)}
+    var labels={muted:"Contact texts paused",waiting:"Awaiting response",sending:"Submitting SMS",submitted:"SMS provider accepted",accepted:"SMS provider accepted",failed:"SMS failed",unknown:"SMS outcome unknown",cancelled:"Alert cancelled",expired:"Alert expired",acknowledged:"Receipt confirmed"};
+    box.replaceChildren();
+    phones.forEach(function(p){
+      var card=document.createElement("article");card.className="phone-card";
+      var title=document.createElement("h3");title.textContent=p.name;card.appendChild(title);
+      var status=stale?"Snapshot stale":p.connected?"Connected at snapshot":p.seen?"Disconnected at snapshot":"Awaiting first connection";
+      field(card,status,p.seen?"last contact "+time(p.seen):"paired");
+      if(p.checkin)field(card,"Check-in",p.checkin.status==="armed"?"Due "+time(p.checkin.due):(labels[p.checkin.status]||p.checkin.status));
+      if(p.sensors && !stale)field(card,"Sensors","motion "+p.sensors.motion+" / sound "+p.sensors.sound);
+      (p.warnings||[]).forEach(function(w){field(card,"Warning",w)});
+      (p.alerts||[]).forEach(function(a){field(card,time(a.observed),a.label+(a.peak!=null?" · "+a.peak.toFixed(1)+" g":"")+" · "+(labels[a.status]||a.status))});
+      var fix=p.ping;
+      if(fix && now<fix.expires && fix.observed!=null){
+        var minutes=Math.max(0,Math.floor((now-fix.observed)/60));
+        field(card,"Last fix",fix.lat.toFixed(5)+", "+fix.lon.toFixed(5)+" · ±"+Math.round(fix.accuracy)+" m");
+        field(card,"Observed",time(fix.observed)+" · "+minutes+" min ago");
+        if(fix.confirmed)field(card,"Last tapped I’m OK",time(fix.confirmed));
+      } else {field(card,"Location",fix && now<fix.expires?"Awaiting a fix":"No current portal ping")}
+      box.appendChild(card);
+    });
+    if(!phones.length)box.textContent="No phones paired.";
+  }
+
   function fresh() {
     if (!last) return;
-    var age = Math.round((Date.now() - new Date(last.generated).getTime()) / 60000);
+    renderPhones(last);
+    var age = Math.round((Date.now() - (last.generated_at ? last.generated_at * 1000 : new Date(last.generated).getTime())) / 60000);
     var src = window.JARVIS_SOURCE === "ws" ? "live link" : "remote link";
     $("fresh").textContent = (age <= 1 ? "Updated just now" : "Updated " + age + " min ago") + " · " + src;
     $("fresh").className = age > 10 ? "warn-text" : "";
@@ -675,6 +872,19 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
     if (hk && hk.count) nl += row("Home · not responding", hk.count + " of " + hk.total, hk.count > 10 ? "warn-text" : "");
     if ((n.feeds_down || []).length) { nl += row("Feeds not updating", n.feeds_down.slice(0, 3).join(", ") + (n.feeds_down.length > 3 ? " +" + (n.feeds_down.length - 3) : ""), "warn-text");
       nlvl = nlvl || "warn"; chips.push([n.feeds_down.length + " feed" + (n.feeds_down.length > 1 ? "s" : "") + " stale", "warn"]); }
+    // servers: the daily patch check, worst first (number: security updates waiting, k: Ksplice only)
+    var inf = s.infra;
+    if (inf) {
+      var hosts = inf.hosts || [], ic = inf.counts || {};
+      nl += '<div class="sub-h split"><span>Servers</span><span' + (inf.stale ? ' class="warn-text"' : "") + ">"
+            + esc(inf.running ? "checking now" : inf.stale ? "check overdue" : inf.checked ? "checked " + inf.checked : "") + "</span></div>";
+      if (!hosts.length) nl += none(inf.running ? "First check running." : "Not checked yet.");
+      else nl += '<div class="hosts">' + hosts.map(function (h) {
+        return '<div class="host ' + esc(h.level) + '" title="' + esc(h.note) + '"><i></i><span>' + esc(h.name) + "</span><b>" + esc(h.value) + "</b></div>"; }).join("")
+        + '</div><div class="hosts-key">number: security updates waiting · k: Ksplice only</div>';
+      hosts.forEach(function (h) { if (h.level === "crit") ticker.push("Server " + h.name + ": " + h.value); });
+      if (ic.crit) { nlvl = "crit"; chips.push([ic.crit + " server" + (ic.crit > 1 ? "s" : "") + " critical", "crit"]); }
+    }
     $("network").innerHTML = nl || none("No network data yet."); level($("p-network"), nlvl);
 
     // airspace
@@ -688,8 +898,8 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
     al += items(a.drones, function (d) { return '<li><span class="t">' + esc(d.at) + '</span><span class="warn-text">' + esc(d.model) + " · " + esc(d.distance) + (d.dir ? " " + esc(d.dir) : "") + "</span></li>"; });
     al += items(a.aircraft, function (x) { return '<li><span class="t">' + esc(x.at) + '</span><span class="crit-text">' + esc(x.what) + " · " + esc(x.agl) + " ft</span></li>"; });
     if ((a.nearby || []).length) al += row("Aircraft below " + Number(a.nearby_ceiling || 4000).toLocaleString() + " ft", a.nearby.length + " within 3 mi");
-    if (!(a.drones || []).length && !(a.aircraft || []).length) al += none("Skies clear. No drones in 24 h, no low aircraft now.");
-    else ticker.push((a.drones || []).length + " drone sighting(s) in 24 h");
+    if (!(a.drones || []).length && !(a.aircraft || []).length) al += none("No recent sightings in the available reports.");
+    (a.drones || []).forEach(function (d) { ticker.push("Drone at " + d.at + ": " + d.model + " · " + d.distance + (d.dir ? " " + d.dir : "")); });
     // RF scanner box: one small line, highlighted only when it picked up something drone-like
     var rf = s.rf || {}, rfl = $("rfline");
     rfl.hidden = rf.online == null;
@@ -705,6 +915,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
       rfl.className = "porta" + (rcls ? " " + rcls + "-text" : "");
     }
     $("airspace").innerHTML = al; level($("p-airspace"), alvl);
+    loadRadarMap(s.radar_map);
 
     // perimeter
     var pl = "", plvl = "";
@@ -728,7 +939,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
     if (plvl === "crit") chips.push(["Alarm", "crit"]);
 
     // outside world
-    var h = s.hazards || {}, tr = s.traffic || {}, ol = "", olvl = "";
+    var h = s.hazards || {}, tr = s.traffic || {}, ol = "", olvl = "", credits = [];
     (h.quakes || []).forEach(function (q) { ol += row("M" + q.mag + " " + q.place, q.miles + " mi " + q.dir, "warn-text"); olvl = "warn"; ticker.push("Earthquake M" + q.mag + " " + q.place); });
     (h.fires || []).forEach(function (f) { ol += row(f.name, f.miles + " mi " + f.dir + (f.contained != null ? " · " + f.contained + "%" : ""), f.miles <= 25 ? "warn-text" : ""); if (f.miles <= 25) olvl = "warn"; });
     (h.notices || []).forEach(function (x) { ol += row(x.label, x.value, x.level ? x.level + "-text" : "");
@@ -737,8 +948,10 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
       ol += row("Traffic · " + tr.updated, (tr.accidents || []).length + " accidents · " + (tr.closures || []).length + " closures");
       ol += items((tr.accidents || []).slice(0, 3), function (x) { return '<li class="plain"><span class="warn-text">' + esc(x.text) + (x.miles != null ? " · " + x.miles + " mi" : "") + "</span></li>"; });
       (tr.accidents || []).slice(0, 2).forEach(function (x) { ticker.push(x.text); });
-      $("credit").textContent = tr.credit || "";
+      if (tr.credit) credits.push(tr.credit);
     }
+    if (s.radar_map && s.radar_map.credit) credits.push(s.radar_map.credit);
+    $("credit").textContent = credits.join(" · ");
     var st = s.stock || {};
     if (st.price != null) ol += row(st.symbol || "Stock", "$" + Number(st.price).toFixed(2) + (st.closed ? " · close" : ""));
     (s.vehicles || (s.vehicle ? [s.vehicle] : [])).forEach(function (car) {
@@ -747,7 +960,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
         + (car.update ? " · update " + car.update : "") + (car.tires_low ? " · tires low" : ""), car.battery <= 20 || car.tires_low ? "warn-text" : "");
       else if (car.status) ol += row(car.name || "Car", "asleep");
     });
-    $("outside").innerHTML = ol || none("All quiet outside."); level($("p-outside"), olvl);
+    $("outside").innerHTML = ol || none("No outside reports available."); level($("p-outside"), olvl);
 
     // portable power station (EcoFlow): one small line, highlighted only when low or faulted
     var pp = s.portable || {};
@@ -767,11 +980,30 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
     // alert log + ticker
     $("alerts").innerHTML = items((v.alerts || []).slice(0, 10), function (x) { return '<li><span class="t">' + esc(x.at) + '</span><span class="clamp">' + esc(x.text) + "</span></li>"; }) || none("No alerts in 24 h.");
     (v.alerts || []).slice(0, 4).forEach(function (x) { ticker.push(x.at + " " + x.text); });
-    if (!ticker.length) ticker.push("All systems nominal.");
+    if (!ticker.length) ticker.push("No updates to display.");
     var tt = ticker.join("   ◆   ");
     if ($("ticker-text").textContent !== tt) { $("ticker-text").textContent = tt; $("ticker").style.setProperty("--dur", Math.max(30, tt.length / 6) + "s"); }
 
     $("chips").innerHTML = chips.map(function (c) { return '<span class="chip ' + c[1] + '">' + esc(c[0]) + "</span>"; }).join("");
+    var panels = {weather:"p-weather", security:"p-security", network:"p-network", outside:"p-outside",
+                  airspace:"p-airspace", voice:"p-voice", alerts:"p-alerts", energy:"dial"};
+    Object.keys(panels).forEach(function (key) {
+      var id = "coverage-" + key, node = $(id), host = $(panels[key]);
+      if (!node) {
+        node = document.createElement("details"); node.id = id; node.className = "coverage";
+        if (key === "energy") host.parentNode.insertBefore(node, host.nextSibling);
+        else host.insertBefore(node, host.querySelector("h2").nextSibling);
+      }
+      var rows = (s.coverage || {})[key] || [];
+      if (key === "outside") rows = rows.concat((s.coverage || {}).vehicles || []);
+      var n = rows.filter(function (r) { return r.state === "current"; }).length;
+      var lines = rows.map(function (r) {return esc(r.name) + " · " + esc(r.state) +
+        (r.at ? " · " + new Date(r.at * 1000).toLocaleString() : "");});
+      var html = "<summary>" + (rows.length ? n + "/" + rows.length + " sources current" : "Coverage unknown") +
+        "</summary><div>" + lines.join("<br>") + "</div>";
+      if (node.innerHTML !== html) node.innerHTML = html;
+    });
+    renderShots(s);
     fresh(); markOverflow();
   }
 
@@ -782,6 +1014,8 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
   // ---------- data sources ----------
   if (window.JARVIS_SOURCE === "ws") {
     getAudio = function (a) { return Promise.resolve("audio/latest.m4a?id=" + encodeURIComponent(a.id)); };
+    getShot = function (x) { return Promise.resolve("shots/" + encodeURIComponent(x.id) + ".jpg" + location.search); };
+    getMap = function (m) { return Promise.resolve("map/" + encodeURIComponent(m.file) + location.search); };
     getMusic = function (m) {
       return fetch("audio/music.m4a?id=" + encodeURIComponent(m.id) + location.search.replace(/^\?/, "&"))
         .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); });
@@ -810,6 +1044,8 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
     };
     getAudio = function () { return open("audio.enc").then(function (buf) { return URL.createObjectURL(new Blob([buf], { type: "audio/mp4" })); }); };
     getMusic = function () { return open("music.enc"); };   // decrypted ArrayBuffer
+    getShot = function (x) { return open("shot-" + x.slot + ".enc").then(function (buf) { return URL.createObjectURL(new Blob([buf], { type: "image/jpeg" })); }); };
+    getMap = function (m) { return open("map.enc").then(function (buf) { return URL.createObjectURL(new Blob([buf], { type: /\.png$/.test(m.file) ? "image/png" : "image/jpeg" })); }); };
     var pull = function () {
       open("status.enc").then(function (buf) { render(JSON.parse(new TextDecoder().decode(buf))); })
         .catch(function (e) { if (!last) gate(e && e.name === "OperationError" ? "The key in this link doesn't match." : "No data yet (" + (e && e.message) + ")."); });

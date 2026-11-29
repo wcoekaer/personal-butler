@@ -2,6 +2,9 @@
 //   homekit/<home>/<room>/<accessory>/<characteristic>   (retained state)
 //   homekit/events                                       (stream of changes)
 // Payload: {"home","room","accessory","service","characteristic","value","text","reachable","ts"}
+// Also (retained): homekit/inventory (accessory list), homekit/bridge/accessories
+// (manufacturer, model, services per accessory) and homekit/bridge/heartbeat
+// (every minute; watched by helpers/homekit_watchdog.py).
 //
 // Kept deliberately light on HomeKit: only the characteristic types Jarvis uses
 // are subscribed, each value is read from the device once at startup, and after
@@ -47,12 +50,45 @@ final class HomeBridge: NSObject, ObservableObject, HMHomeManagerDelegate, HMHom
     private var lastPublished: [UUID: (value: String, at: Date)] = [:]
     private var lastReachable: [UUID: Bool] = [:]
     private let unchangedRepublish: TimeInterval = 600
+    // Liveness for the host watchdog (helpers/homekit_watchdog.py).
+    private var heartbeatTimer: Timer?
+    private let startedAt = Date()
+    private var notifications = 0
+    private var lastNotificationAt: Date?
+    private var lastNotification = ""
 
     init(mqtt: MQTTClient) {
         self.mqtt = mqtt
         super.init()
         mqtt.onStatus = { [weak self] s in DispatchQueue.main.async { self?.status = s } }
         manager.delegate = self
+        let t = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            self?.publishHeartbeat()
+        }
+        t.tolerance = 5
+        heartbeatTimer = t
+    }
+
+    /// Retained `homekit/bridge/heartbeat`, every minute, from the main run loop
+    /// (where HomeKit delegate calls arrive), so it stops if the app hangs or its
+    /// MQTT connection is down. It also says when the last HomeKit change
+    /// notification arrived: the watchdog restarts the app when those stop.
+    private func publishHeartbeat() {
+        var body: [String: Any] = [
+            "ts": iso.string(from: Date()),
+            "started_at": iso.string(from: startedAt),
+            "pid": Int(ProcessInfo.processInfo.processIdentifier),
+            "authorized": manager.authorizationStatus.contains(.authorized),
+            "homes": manager.homes.count,
+            "accessories": accessoryCount,
+            "watched": subscribed.count,
+            "notifications": notifications,
+        ]
+        if let at = lastNotificationAt {
+            body["last_notification_at"] = iso.string(from: at)
+            body["last_notification"] = lastNotification
+        }
+        mqtt.publish("homekit/bridge/heartbeat", json(body), retain: true)
     }
 
     func homeManager(_ manager: HMHomeManager, didUpdate status: HMHomeManagerAuthorizationStatus) {
@@ -147,14 +183,35 @@ final class HomeBridge: NSObject, ObservableObject, HMHomeManagerDelegate, HMHom
 
     private func publishInventory() {
         var list: [String] = []
+        var details: [[String: Any]] = []
         for home in manager.homes {
             for accessory in home.accessories {
-                list.append([home.name, accessory.room?.name ?? "Default Room", accessory.name].map(clean).joined(separator: "/"))
+                let path = [home.name, accessory.room?.name ?? "Default Room", accessory.name].map(clean).joined(separator: "/")
+                list.append(path)
+                // Metadata HomeKit already holds (no device reads): who made it and what it senses.
+                details.append([
+                    "accessory": path,
+                    "manufacturer": accessory.manufacturer ?? "",
+                    "model": accessory.model ?? "",
+                    "firmware": accessory.firmwareVersion ?? "",
+                    "reachable": accessory.isReachable,
+                    "bridged": accessory.isBridged,
+                    "services": accessory.services
+                        .filter { $0.serviceType != HMServiceTypeAccessoryInformation }
+                        .map { $0.localizedDescription },
+                ])
             }
         }
-        let body: [String: Any] = ["ts": iso.string(from: Date()), "homes": manager.homes.map { clean($0.name) },
+        let now = iso.string(from: Date())
+        let body: [String: Any] = ["ts": now, "homes": manager.homes.map { clean($0.name) },
                                    "accessories": list.sorted()]
         mqtt.publish("homekit/inventory", json(body), retain: true)
+        // Separate topic, so Jarvis's inventory parsing is unchanged.
+        let sorted = details.sorted { ($0["accessory"] as? String ?? "") < ($1["accessory"] as? String ?? "") }
+        if let data = try? JSONSerialization.data(withJSONObject: ["ts": now, "accessories": sorted], options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            mqtt.publish("homekit/bridge/accessories", text, retain: true)
+        }
     }
 
     private func watchedCharacteristics(_ accessory: HMAccessory) -> [HMCharacteristic] {
@@ -178,6 +235,9 @@ final class HomeBridge: NSObject, ObservableObject, HMHomeManagerDelegate, HMHom
         guard watchedTypes.contains(characteristic.characteristicType) else { return }
         let id = characteristic.uniqueIdentifier
         observedAt[id] = Date()  // a repeat still proves the device is alive
+        notifications += 1
+        lastNotificationAt = Date()
+        lastNotification = "\(accessory.name): \(characteristic.localizedDescription)"
         if let last = lastPublished[id], last.value == valueKey(characteristic.value) {
             // Unchanged: no event; refresh the retained state only occasionally.
             if Date().timeIntervalSince(last.at) >= unchangedRepublish {

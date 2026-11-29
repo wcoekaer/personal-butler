@@ -13,6 +13,7 @@ Access: if HUD_TOKEN is set in .env, every request needs ?token=<HUD_TOKEN>
 
 from __future__ import annotations
 
+import protection
 import asyncio
 import datetime as dt
 import hashlib
@@ -323,7 +324,10 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
         a = getattr(j, "AIRSPACE", None)
         if a:
             out["sensor"] = a.sensor_state
-            cutoff = now - dt.timedelta(hours=24)
+            # A sighting is on show as long as the other alerts (camera pictures: 30
+            # minutes). Older ones stay in the alert log, briefings and the weekly recap.
+            keep = float((cfg.get("airspace") or {}).get("display_minutes", 30))
+            cutoff = now - dt.timedelta(minutes=keep)
             for x in a.sightings[::-1]:
                 t = dt.datetime.fromisoformat(x["at"]).astimezone().replace(tzinfo=None)
                 if t >= cutoff:
@@ -431,6 +435,17 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
         return cars
     s["vehicles"] = _safe(vehicles, [])
     s["vehicle"] = s["vehicles"][0] if s["vehicles"] else {}  # older page versions
+    # --- camera pictures of person alerts (camshots.py), newest first ------------------
+    shots = getattr(j, "SHOTS", None)
+    s["shots"] = _safe(lambda: shots.listing(now.timestamp()), []) if shots else []
+    # --- servers: the daily patch check (infra.py), worst first ------------------------
+    servers = getattr(j, "INFRA", None)
+    if servers is not None and servers.enabled:
+        s["infra"] = _safe(lambda: servers.status(now), {})
+    s["generated_at"] = now.timestamp()
+    s["coverage"] = protection.coverage(j, cfg, now.timestamp())
+    store = getattr(j, 'JOURNAL', None)
+    s["incidents"] = protection.incidents(store) if store else []
     return s
 
 
@@ -468,6 +483,14 @@ def ssh_put(rcfg: dict, name: str, data: bytes) -> None:
         raise RuntimeError("ssh put %s failed: %s" % (name, r.stderr.decode(errors="replace").strip()[:200]))
 
 
+def remote_snapshot(j, cfg, status):
+    import phone_portal
+    if not (cfg.get("mobile") or {}).get("enabled"):
+        return status
+    return dict(status, phones=phone_portal.summary(getattr(j,"JOURNAL",None)),
+                portal_refresh_seconds=float((cfg.get("hud") or {}).get("file_seconds",60)))
+
+
 def push_remote(rcfg: dict, status: dict, page_hash: Dict[str, str]) -> None:
     """Upload the encrypted snapshot, and the page itself when it changed."""
     key = os.environ.get("HUD_REMOTE_KEY", "")
@@ -485,7 +508,32 @@ def push_remote(rcfg: dict, status: dict, page_hash: Dict[str, str]) -> None:
             page_hash["music"] = MUSIC["id"]
     elif "music" in status:
         status = {k: v for k, v in status.items() if k != "music"}
+    radar = LIVE.get("map")
+    if radar and radar.ready() and page_hash.get("map") != radar.path.name:   # once per picture
+        ssh_put(rcfg, "map.enc", encrypt_bytes(radar.path.read_bytes(), key).encode())
+        page_hash["map"] = radar.path.name
     ssh_put(rcfg, "status.enc", encrypt_status(status, key).encode())
+
+
+def shot_uploader(cfg: dict):
+    """put(name, data) for camera pictures on the web host, or None without one.
+    Pictures are encrypted like the status; empty data empties the file."""
+    rcfg = (cfg.get("hud") or {}).get("remote") or {}
+    key = os.environ.get("HUD_REMOTE_KEY", "")
+    if not rcfg.get("enabled") or not key:
+        return None
+
+    def put(name: str, data: bytes) -> None:
+        ssh_put(rcfg, name, encrypt_bytes(data, key).encode() if data else b"")
+    return put
+
+
+async def refresh_remote(j, cfg: dict) -> None:
+    """Push the status to the web host now instead of at the next minute (a new picture)."""
+    rcfg = (cfg.get("hud") or {}).get("remote") or {}
+    if rcfg.get("enabled") and os.environ.get("HUD_REMOTE_KEY"):
+        status = _augment(build_status(j, cfg))
+        await asyncio.to_thread(push_remote, rcfg, remote_snapshot(j, cfg, status), LIVE["page_hash"])
 
 
 def write_status_file(status: dict) -> None:
@@ -589,6 +637,9 @@ def _augment(status: dict) -> dict:
     status.setdefault("energy", {})["history"] = HISTORY
     if LIVE["audio"]:
         status.setdefault("voice", {})["audio"] = {k: LIVE["audio"][k] for k in ("id", "name", "at")}
+    radar = LIVE.get("map")          # satellite picture under the airspace radar (radarmap.py)
+    if radar and radar.ready():
+        status["radar_map"] = radar.info()
     return status
 
 
@@ -627,7 +678,7 @@ async def announce(j, cfg: dict, wav: Path, name: str, text: str) -> None:
                 data = out.read_bytes()
                 await asyncio.to_thread(ssh_put, rcfg, "audio.enc", encrypt_bytes(data, os.environ["HUD_REMOTE_KEY"]).encode())
                 status = _augment(build_status(j, cfg))
-                await asyncio.to_thread(push_remote, rcfg, status, LIVE["page_hash"])
+                await asyncio.to_thread(push_remote, rcfg, remote_snapshot(j,cfg,status), LIVE["page_hash"])
             except Exception as e:
                 log.warning("HUD audio push failed: %s", e)
         asyncio.create_task(push())
@@ -641,6 +692,17 @@ def encrypt_bytes(data: bytes, key_b64: str) -> str:
     e = lambda x: base64.urlsafe_b64encode(x).decode().rstrip("=")
     nonce = os.urandom(12)
     return json.dumps({"v": 1, "iv": e(nonce), "ct": e(AESGCM(d(key_b64)).encrypt(nonce, data, None))})
+
+
+def mobile_snapshot(j, cfg):
+    # All paired clients can share one recent household snapshot.
+    now = dt.datetime.now()
+    cached = LIVE.get("snapshot") or {}
+    if 0 <= now.timestamp() - cached.get("generated_at", 0) < 3:
+        return cached
+    status = _augment(build_status(j, cfg, now))
+    LIVE["snapshot"] = status
+    return status
 
 
 async def serve(j, cfg: dict) -> None:
@@ -684,6 +746,21 @@ async def serve(j, cfg: dict) -> None:
         # the URL carries the track id, so a new track is a new URL
         return web.FileResponse(MUSIC["path"], headers={"Cache-Control": "private, max-age=86400"})
 
+    async def shot(request):
+        shots = getattr(j, "SHOTS", None)
+        path = shots.path(request.match_info["name"]) if shots and authorized(request) else None
+        if not path:
+            return web.Response(status=404)
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=1800"})
+
+    async def radar_map(request):
+        radar = LIVE.get("map")
+        path = radar.file(request.match_info["name"]) if radar and authorized(request) else None
+        if not path:
+            return web.Response(status=404)
+        # the file name changes with the picture, so it can be cached for good
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
     async def ws_handler(request):
         if not authorized(request):
             return web.Response(status=401)
@@ -704,13 +781,22 @@ async def serve(j, cfg: dict) -> None:
     app.router.add_get("/status.json", status_json)
     app.router.add_get("/audio/latest.m4a", audio)
     app.router.add_get("/audio/music.m4a", music)
+    app.router.add_get("/shots/{name}", shot)
+    app.router.add_get("/map/{name}", radar_map)
     app.router.add_get("/ws", ws_handler)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     host, port = hcfg.get("bind", "0.0.0.0"), int(hcfg.get("port", 8790))
     await web.TCPSite(runner, host, port).start()
     log.info("HUD at http://<this-mac>:%d/%s", port, "?token=…" if token else "")
+    shots = getattr(j, "SHOTS", None)
+    if shots and shots.enabled:       # camera pictures: web host copy, prompt refresh, timely removal
+        shots.remote = shot_uploader(cfg)
+        shots.changed = lambda: refresh_remote(j, cfg)
+        LIVE["shots_task"] = asyncio.create_task(shots.run())
 
+    import radarmap
+    LIVE["map"] = radarmap.RadarMap(cfg)
     last_file = 0.0
     page_mtime = PAGE.stat().st_mtime
     every = float(hcfg.get("push_seconds", 3))
@@ -721,9 +807,10 @@ async def serve(j, cfg: dict) -> None:
             sample_history(status, now)
             status = _augment(status)
             # compare without the timestamp so idle seconds don't count as changes
-            digest = hashlib.sha1(json.dumps({k: v for k, v in status.items() if k != "generated"},
+            digest = hashlib.sha1(json.dumps({k: v for k, v in status.items() if k not in ("generated", "generated_at")},
                                              sort_keys=True, default=str).encode()).hexdigest()
             current["status"] = status
+            LIVE["snapshot"] = status
             if digest != current["hash"]:
                 current["hash"] = digest
                 await _broadcast(status)
@@ -739,10 +826,15 @@ async def serve(j, cfg: dict) -> None:
                 except Exception as e:
                     log.warning("HUD music: %s", e)
                 await asyncio.to_thread(write_status_file, status)
+                if LIVE["map"].enabled and not LIVE["map"].ready() and not LIVE.get("map_task"):
+                    # fetched once, in the background (a slow imagery service must not hold up the display);
+                    # retried while it fails
+                    LIVE["map_task"] = asyncio.ensure_future(asyncio.to_thread(LIVE["map"].ensure))
+                    LIVE["map_task"].add_done_callback(lambda t: LIVE.__setitem__("map_task", None))
                 rcfg = hcfg.get("remote") or {}
                 if rcfg.get("enabled"):
                     try:
-                        await asyncio.to_thread(push_remote, rcfg, status, LIVE["page_hash"])
+                        await asyncio.to_thread(push_remote, rcfg, remote_snapshot(j,cfg,status), LIVE["page_hash"])
                     except Exception as e:
                         log.warning("HUD remote push failed: %s", e)
         except Exception as e:

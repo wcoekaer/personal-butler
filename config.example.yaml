@@ -230,6 +230,7 @@ airspace:
   sensor_id: ds00000000000000    # <-- your Remote ID sensor id
   poll_seconds: 60
   new_sighting_gap_minutes: 15   # a drone seen again after this gap counts as a new sighting
+  display_minutes: 30            # a sighting stays in the HUD's Airspace panel this long
   ignore_classifications: [friendly]
   ignore_serials:
     - XXXXXXXXXXXXXXXX           # <-- your own drone's serial: never announced
@@ -378,6 +379,31 @@ email_reports:
   broadcasts: [hourly]        # which broadcasts to send
   format: m4a                 # m4a (~0.5 MB, AAC 64k mono) or wav (~6 MB)
 
+# Servers: a daily patch check over SSH (infra.py). For each host: package updates and security
+# updates waiting (dnf/yum), Ksplice updates waiting, root disk, uptime. It only reads. The result is
+# mailed (SMTP settings as for email_reports) and shown in the HUD's Network and Infrastructure panel.
+# Each host needs a key-based login without a prompt and passwordless sudo. Try it: ./jarvis hosts
+infrastructure:
+  enabled: false
+  at: "06:30"                  # once a day; the mail goes out when the check finishes
+  ssh:
+    user: opc                  # default login
+    identity: ~/.ssh/id_ed25519
+  hosts:                       # hosts given by hand (user: overrides the default login)
+    - {name: web1, host: web1.example.com}
+    - {name: db1, host: 192.0.2.12, user: admin}
+  # oci:                       # also every running instance the OCI CLI finds, in every subscribed region
+  #   profiles: [DEFAULT]      # profile names from ~/.oci/config
+  #   cli: /opt/homebrew/bin/oci   # only when `oci` is not on the daemon's PATH
+  # skip: [build-box]          # host or instance names to leave out
+  # email:
+  #   to: [you@example.com]    # default: email_reports.to
+  #   enabled: false           # check and show, but do not mail
+  # min_free_mb: 2000          # with less free on the root disk the package query is left out: it refreshes
+  #                            # repository data there, which can be more than a gigabyte
+  # disk_warn_percent: 90      # root disk: amber from here,
+  # disk_crit_percent: 97      # red from here
+
 # Alerts by SMS through ClickSend (sms.py). Every alert Jarvis speaks -- alert rules and
 # persistent conditions -- is also texted; scheduled briefings never are. Credentials in .env:
 # CLICKSEND_USERNAME and CLICKSEND_API_KEY. Test with: ./jarvis sms "Test from Jarvis"
@@ -395,6 +421,16 @@ sms:
   dedupe_minutes: 10            # drop a repeat of the exact same text within this time
   max_per_hour: 20              # cost guard: at most this many texts per hour
 
+# Paired iPhone service (TLS). Issue one link per phone with jarvis mobile-pair.
+mobile:
+  enabled: false
+  port: 8791
+  # For institution browsers, use a certificate trusted for the access-link hostname.
+  # pickup_reply_origin: https://help.example.org  # optional recipient-facing HTTPS origin for this mobile service
+  # tls_certificate: /path/to/fullchain.pem
+  # tls_private_key: /path/to/private-key.pem
+  trusted_contacts: {}         # opt-in aliases mapped to quoted international phone numbers
+
 # Wall display (hud.py, hud/index.html). Local: http://<this-mac>:8790/?token=<HUD_TOKEN>
 # (live, WebSocket). Remote: the page plus an AES-encrypted snapshot pushed over
 # SSH every minute; open it with the private link …/#k=<HUD_REMOTE_KEY>.
@@ -408,6 +444,21 @@ hud:
   #   volume: 0.15              # 0-1
   #   duck: 0.25                # fraction of that volume while Jarvis speaks
   #   publish: true             # also to the remote page, encrypted like the voice audio
+  # radar_map:                 # a soft satellite picture under the airspace radar: north up, 3 miles to the rim
+  #   enabled: true            # fetched once for feeds.home (the service learns that location) and cached
+  #   opacity: 0.65            # 0-1: how strongly it shows under the radar
+  #   # Default source: USGS The National Map orthoimagery (public domain, no key, United States only).
+  #   # Elsewhere, any service that exports a Web Mercator bounding box as an image, under its own terms:
+  #   # source: "https://example.org/export?bbox={xmin},{ymin},{xmax},{ymax}&bboxSR=3857&imageSR=3857&size={size},{size}&format=jpg&f=image"
+  #   # credit: "Imagery: Example"    # shown in the footer
+  # camera_shots:              # a picture from the camera on each person alert, in the Perimeter panel
+  #   enabled: true            # local display and remote page; the camera must be in mqtt.unifi.camera_macs
+  #   keep_minutes: 30         # on show this long, then deleted here and emptied on the web server
+  #   keep: 4                  # pictures on show at once: the newest large, earlier ones small
+  #   types: [person]          # detection types that get a picture
+  #   cameras: []              # empty: every camera whose alert fires; or a list of camera names
+  #   min_seconds: 60          # at most one picture per camera in this time
+  #   max_width: 1600          # size kept and published (JPEG `quality`: 55)
   remote:
     enabled: false
     host: www.example.com

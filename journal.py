@@ -53,6 +53,15 @@ class Journal:
             CREATE TABLE IF NOT EXISTS energy (
                 bucket INTEGER PRIMARY KEY, at REAL, load_kw REAL, solar_kw REAL,
                 remaining_kwh REAL, capacity_kwh REAL);
+            CREATE TABLE IF NOT EXISTS sms_receipts(
+                id TEXT PRIMARY KEY, at REAL, rule TEXT, recipient TEXT, status TEXT, updated REAL);
+            CREATE TABLE IF NOT EXISTS incidents (
+                id TEXT PRIMARY KEY, topic TEXT, title TEXT, started REAL, updated REAL, resolved INTEGER);
+            CREATE INDEX IF NOT EXISTS incident_topic ON incidents(topic, started);
+            CREATE TABLE IF NOT EXISTS incident_entries (
+                seq INTEGER PRIMARY KEY, incident TEXT, at REAL, source TEXT, kind TEXT, text TEXT,
+                version TEXT, event_id TEXT);
+            CREATE INDEX IF NOT EXISTS incident_history ON incident_entries(incident,seq);
             CREATE TABLE IF NOT EXISTS commands (
                 id TEXT PRIMARY KEY, at REAL, action TEXT, data TEXT, status TEXT, error TEXT);
         ''')
@@ -82,8 +91,11 @@ class Journal:
 
     def health(self, name, status, detail='', ttl=300, now=None):
         now = time.time() if now is None else now
-        self.put('health:' + name, {'name': name, 'status': status, 'detail': detail,
-                                  'at': now, 'ttl': ttl})
+        with self.lock:
+            prior = self.get('health:' + name, {}) if status != 'ok' else {}
+            last_ok = now if status == 'ok' else prior.get('last_ok', prior.get('at') if prior.get('status') == 'ok' else None)
+            self.put('health:' + name, {'name': name, 'status': status, 'detail': detail,
+                                       'at': now, 'ttl': ttl, 'last_ok': last_ok})
 
     def health_rows(self, now=None):
         now = time.time() if now is None else now
@@ -153,11 +165,11 @@ class Journal:
         self.put('energy:latest', {'at': at, 'load_kw': load, 'solar_kw': solar,
                                  'remaining_kwh': remaining, 'capacity_kwh': capacity})
 
-    def command(self, action, data=None):
+    def command(self, action, data=None, command_id=None):
         if action not in ('replay', 'quiet', 'ack', 'snooze'):
             raise ValueError('unsupported command')
-        cid = uuid.uuid4().hex
-        self.execute('INSERT INTO commands VALUES (?,?,?,?,?,?)',
+        cid = command_id or uuid.uuid4().hex
+        self.execute('INSERT OR IGNORE INTO commands VALUES (?,?,?,?,?,?)',
                      (cid, time.time(), action, json.dumps(data or {}), 'pending', None))
         return cid
 
@@ -174,13 +186,16 @@ class Journal:
                      ('failed' if error else 'done', error, cid))
 
     def recover(self):
+        self.execute("UPDATE sms_receipts SET status='unknown' WHERE status='queued'")
         self.execute("UPDATE announcements SET status='interrupted' WHERE status IN ('generated','queued','playing')")
         self.execute("UPDATE commands SET status='failed', error='daemon restarted' WHERE status='processing'")
 
     def prune(self, days=90, now=None):
         cutoff = (time.time() if now is None else now) - days * 86400
         with self.lock, self.db:
-            for table in ('events', 'announcements', 'mentioned', 'energy', 'commands'):
+            self.db.execute('DELETE FROM incident_entries WHERE incident IN (SELECT id FROM incidents WHERE resolved=1 AND updated<?)', (cutoff,))
+            self.db.execute('DELETE FROM incidents WHERE resolved=1 AND updated<?', (cutoff,))
+            for table in ('events', 'announcements', 'mentioned', 'energy', 'commands', 'sms_receipts'):
                 self.db.execute('DELETE FROM ' + table + ' WHERE at<?', (cutoff,))
 
 

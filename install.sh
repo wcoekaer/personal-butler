@@ -5,6 +5,7 @@
 #   ./install.sh agent      # per-user LaunchAgent: starts when you log in
 #   ./install.sh context    # calendar/reminders/mail helper (LaunchAgent, every 5 min)
 #   ./install.sh homekit-bridge  # HomeKit -> MQTT bridge app (needs Xcode signed in to your team)
+#   ./install.sh homekit-watchdog  # restarts the bridge when it dies or goes quiet (part of homekit-bridge)
 #   ./install.sh restart    # restart whichever is installed (after editing config.yaml)
 #   ./install.sh status
 #   ./install.sh uninstall
@@ -20,6 +21,39 @@ LOG_DIR="$HOME/Library/Logs/jarvis"
 CTX_LABEL="com.jarvis.context"
 CTX_PLIST="$HOME/Library/LaunchAgents/$CTX_LABEL.plist"
 CTX_APP="$DIR/helpers/build/JarvisContext.app"
+HKW_LABEL="com.jarvis.homekit-watchdog"
+HKW_PLIST="$HOME/Library/LaunchAgents/$HKW_LABEL.plist"
+
+install_homekit_watchdog() {
+    # Long-running: watches homekit/bridge/heartbeat and restarts the bridge app (see the script).
+    ensure_venv
+    mkdir -p "$(dirname "$HKW_PLIST")"
+    launchctl bootout "gui/$(id -u)/$HKW_LABEL" 2>/dev/null || true
+    cat > "$HKW_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$HKW_LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$PY</string>
+        <string>$DIR/helpers/homekit_watchdog.py</string>
+        <string>--env</string><string>$DIR/.env</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict><key>PYTHONUNBUFFERED</key><string>1</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>30</integer>
+    <key>StandardOutPath</key><string>$LOG_DIR/homekit-watchdog.log</string>
+    <key>StandardErrorPath</key><string>$LOG_DIR/homekit-watchdog.log</string>
+</dict>
+</plist>
+EOF
+    launchctl bootstrap "gui/$(id -u)" "$HKW_PLIST"
+    echo "Installed bridge watchdog $HKW_PLIST. Log: $LOG_DIR/homekit-watchdog.log"
+}
 
 ensure_venv() {
     if [ ! -x "$PY" ]; then
@@ -166,6 +200,10 @@ EOF
         pkill -f "$HK_APP/Contents/MacOS/JarvisHome" 2>/dev/null || true
         launchctl bootstrap "gui/$(id -u)" "$HK_PLIST" 2>/dev/null || true
         echo "Installed JarvisHome bridge ($HK_APP), kept running by $HK_PLIST"
+        install_homekit_watchdog
+        ;;
+    homekit-watchdog)
+        install_homekit_watchdog
         ;;
     restart)
         if [ -f "$DAEMON_PLIST" ]; then sudo launchctl kickstart -k "system/$LABEL"
@@ -185,8 +223,9 @@ EOF
         if [ -f "$CTX_PLIST" ]; then launchctl bootout "gui/$(id -u)/$CTX_LABEL" 2>/dev/null || true; rm -f "$CTX_PLIST"; fi
         HK_PLIST="$HOME/Library/LaunchAgents/com.jarvis.homekit.plist"
         if [ -f "$HK_PLIST" ]; then launchctl bootout "gui/$(id -u)/com.jarvis.homekit" 2>/dev/null || true; rm -f "$HK_PLIST"; fi
+        if [ -f "$HKW_PLIST" ]; then launchctl bootout "gui/$(id -u)/$HKW_LABEL" 2>/dev/null || true; rm -f "$HKW_PLIST"; fi
         echo "uninstalled"
         ;;
     *)
-        sed -n '2,11p' "$0"; exit 1 ;;
+        sed -n '2,12p' "$0"; exit 1 ;;
 esac

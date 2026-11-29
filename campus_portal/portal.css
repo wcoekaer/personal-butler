@@ -1,0 +1,184 @@
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: dark;
+  font:
+    16px/1.52 -apple-system,
+    BlinkMacSystemFont,
+    system-ui,
+    sans-serif;
+  background: #0a151c;
+  color: #e6f0f0;
+}
+body {
+  margin: 0;
+}
+header,
+main {
+  max-width: 1160px;
+  margin: auto;
+  padding: 18px 4vw;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 1px solid #39515c;
+}
+.brand,
+.tag {
+  font:
+    700 0.85rem ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+  color: #76ddd0;
+}
+.brand {
+  font-size: 1.25rem;
+}
+#signout {
+  margin-left: auto;
+}
+.heading,
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0.3rem 0 0.8rem;
+}
+h1 {
+  font-size: clamp(2rem, 5vw, 3.8rem);
+  line-height: 1.03;
+  margin-bottom: 20px;
+}
+h3 {
+  font-size: 1.1rem;
+}
+p {
+  white-space: pre-line;
+}
+main {
+  padding-bottom: 70px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.grid > section,
+dialog,
+#login {
+  background: #10232c;
+  border: 1px solid #2f4f59;
+  border-radius: 14px;
+  padding: 20px;
+}
+#login {
+  max-width: 610px;
+  margin: 48px auto;
+}
+.grid > section:empty {
+  display: none;
+}
+.wide {
+  grid-column: 1/-1;
+}
+article {
+  border-top: 1px solid #35505b;
+  padding: 16px 0;
+}
+.muted,
+small,
+#status {
+  color: #b2c6cd;
+}
+#status {
+  min-height: 1.3rem;
+}
+.drill {
+  color: #ffd595;
+}
+button,
+a.call {
+  display: inline-block;
+  border: 1px solid #4b837e;
+  background: #123b3a;
+  color: #b8fbef;
+  border-radius: 8px;
+  padding: 0.58rem 0.86rem;
+  font: inherit;
+  cursor: pointer;
+  margin: 3px 4px 3px 0;
+  text-decoration: none;
+}
+button:disabled {
+  opacity: 0.55;
+}
+a.call {
+  background: #503528;
+  border-color: #a46b44;
+  color: #ffdfbd;
+}
+label {
+  display: block;
+  margin: 10px 0;
+}
+input,
+textarea,
+select {
+  display: block;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: #09181e;
+  border: 1px solid #58717c;
+  border-radius: 7px;
+  padding: 0.55rem;
+}
+dialog {
+  max-height: 90vh;
+  width: min(90vw, 540px);
+  color: inherit;
+}
+dialog::backdrop {
+  background: #000a;
+}
+.close {
+  float: right;
+}
+#detail {
+  clear: both;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #efcf8d;
+}
+.card-text {
+  font-size: 1.65rem;
+}
+[hidden] {
+  display: none !important;
+}
+@media (max-width: 720px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  header,
+  main {
+    padding: 14px;
+  }
+  .wide {
+    grid-column: auto;
+  }
+}
+
+.bulletin {border-inline-start: .3rem solid #f5c274; padding-inline-start: 1rem}
+.official-wording {white-space: pre-wrap; font-weight: 600; font-size: 1.15rem}

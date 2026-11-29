@@ -1,6 +1,8 @@
 """Local operational views and a loopback-only dashboard (standard library)."""
 from __future__ import annotations
 
+import protection
+import sensor_alerts
 import importlib.util
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,7 +26,8 @@ def snapshot(store, hours=24):
     if forecast.get('at') and time.time() - forecast['at'] > 900:
         forecast = {'status': 'unavailable', 'summary': 'Energy forecast is stale. Check the daemon and telemetry.'}
     return {'now': time.time(), 'health': health, 'runtime': runtime,
-            'energy': forecast,
+            'energy': forecast, 'incidents': protection.incidents(store), 'sensor_alerts': sensor_alerts.receipts(store),
+            'sms_receipts': store.rows('SELECT * FROM sms_receipts ORDER BY at DESC LIMIT 30'),
             'conditions': conditions, 'announcements': store.announcements(time.time() - hours * 3600),
             'events': store.events(time.time() - hours * 3600),
             'commands': store.rows('SELECT id,at,action,status,error FROM commands ORDER BY at DESC LIMIT 10')}
@@ -34,7 +37,7 @@ def daemon_running(store):
     return any(h['name'] == 'daemon' and h['status'] == 'ok' for h in store.health_rows())
 
 
-def enqueue(store, action, data):
+def enqueue(store, action, data, command_id=None):
     if not isinstance(action, str) or not isinstance(data, dict):
         raise ValueError('action must be a string and data must be an object')
     if not daemon_running(store):
@@ -52,7 +55,7 @@ def enqueue(store, action, data):
             raise ValueError('quiet requires an on boolean')
     else:
         raise ValueError('unknown action')
-    return store.command(action, data)
+    return store.command(action, data, command_id)
 
 
 def doctor(cfg, store):

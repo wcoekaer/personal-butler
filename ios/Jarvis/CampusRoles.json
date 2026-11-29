@@ -1,0 +1,108 @@
+[
+  {
+    "id": "elementary",
+    "name": "Elementary students and families",
+    "icon": "figure.and.child.holdinghands",
+    "title": "Find a grown-up",
+    "guide": "If pickup changes, stay with the teacher or office adult you know. Ask them to check the school’s pickup list.",
+    "card": "My pickup changed. Please help me find my teacher or the school office.",
+    "actions": [
+      "pickup",
+      "trusted",
+      "reunification"
+    ]
+  },
+  {
+    "id": "middle",
+    "name": "Middle-school students",
+    "icon": "bubble.left.and.bubble.right.fill",
+    "title": "Talk to someone privately",
+    "guide": "Choose an adult you feel comfortable reaching. You can ask for a private conversation or ask for help now.",
+    "card": "I would like to talk privately with a trusted adult.",
+    "actions": [
+      "private",
+      "alternate",
+      "urgent"
+    ]
+  },
+  {
+    "id": "high",
+    "name": "High-school students",
+    "icon": "figure.walk",
+    "title": "Get home after practice",
+    "guide": "If your ride falls through, choose a staffed waiting place and a ride you control.",
+    "card": "My ride fell through. Can someone help me arrange a pickup?",
+    "actions": [
+      "pickup",
+      "escort",
+      "trusted",
+      "alternate"
+    ]
+  },
+  {
+    "id": "college",
+    "name": "College students",
+    "icon": "graduationcap.fill",
+    "title": "Request a campus escort",
+    "guide": "Check service hours, accessible shuttle options and a staffed place to wait.",
+    "card": "I would like an escort to my ride.",
+    "actions": [
+      "escort",
+      "shuttle",
+      "private",
+      "urgent"
+    ]
+  },
+  {
+    "id": "teacher",
+    "name": "Teachers and school staff",
+    "icon": "person.2.fill",
+    "title": "Account for my class",
+    "guide": "Use the school’s current instructions. Record who is present and ask the receiving adult to confirm a handoff.",
+    "card": "I need another staff member to help account for my group.",
+    "actions": [
+      "accountability",
+      "colleague",
+      "urgent"
+    ]
+  },
+  {
+    "id": "hospital_staff",
+    "name": "Hospital staff",
+    "icon": "cross.case.fill",
+    "title": "Request a colleague",
+    "guide": "Choose a colleague, security or the clinical response team. Confirm the desk or unit you want to share.",
+    "card": "I would like a colleague to come to my desk.",
+    "actions": [
+      "colleague",
+      "security",
+      "clinical",
+      "near_miss",
+      "escort"
+    ]
+  },
+  {
+    "id": "patient",
+    "name": "Patients and visitors",
+    "icon": "hand.raised.fill",
+    "title": "Speak to staff privately",
+    "guide": "Use the bedside call button to reach nursing staff. You can also show a private message or request an interpreter.",
+    "card": "I would like to speak with a member of staff privately.",
+    "actions": [
+      "private",
+      "clinical",
+      "interpreter",
+      "advocate",
+      "accessible_pickup"
+    ]
+  },
+  {
+    "id": "family",
+    "name": "Parents and caregivers",
+    "icon": "figure.2.and.child.holdinghands",
+    "title": "School and family updates",
+    "guide": "Follow district updates for reunification and pickup. Keep the school’s usual notification channels available.",
+    "card": "I need help receiving family updates.",
+    "actions": []
+  }
+]

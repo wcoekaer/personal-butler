@@ -15,6 +15,7 @@ Usage:
 
 from __future__ import annotations
 
+import protection
 import argparse
 import asyncio
 import datetime as dt
@@ -47,6 +48,8 @@ from conditions import ConditionEngine, validate_rules
 from planning import EnergyPlanner
 import operations
 import sms as smsmod
+import camshots
+import infra
 
 JOURNAL = None
 CONDITIONS = None
@@ -519,7 +522,7 @@ class MqttState:
             if self.internet and msg.topic == self.internet_topic:
                 events = events + self.internet.update(payload, now)
             if self.energy and msg.topic == self.energy_topic and reachable and 0 <= now.timestamp() - observed <= 900:
-                self.energy.update(payload, now)
+                self.energy.update(payload, dt.datetime.fromtimestamp(observed))
                 events = events + self.energy.check_thresholds(payload)
             events = events + self.check_ranges(msg.topic, payload)
         for ev in events:
@@ -1862,7 +1865,7 @@ class Alerter:
         self.audio_dir = Path(os.path.expanduser("~/Library/Caches/jarvis/alerts"))
         self.ready = False
         # alerts (never briefings) also go out by SMS when `sms:` is enabled
-        self.sms = smsmod.SmsRelay(cfg.get("sms"), cfg.get("assistant_name", "Hearth"))
+        self.sms = smsmod.SmsRelay(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), journal=JOURNAL)
 
     @staticmethod
     def event_facts(ev):
@@ -1874,6 +1877,11 @@ class Alerter:
         event = dict(event)
         if JOURNAL:
             event['_event_id'] = JOURNAL.event(event)
+            if event['kind'] in ('condition','condition_resolved') and 'condition_key' in event:
+                protection.record(JOURNAL, event['condition_key'], event['rule'],
+                                  'close' if event['kind'] == 'condition_resolved' else 'open',
+                                  event.get('observed_at', time.time()), event.get('topic', event['condition_key']),
+                                  'measurement', event['text'], event['text'], event['_event_id'])
         if self.loop and self.queue is not None:
             self.loop.call_soon_threadsafe(self.queue.put_nowait, event)
 
@@ -2002,6 +2010,8 @@ class Alerter:
                     break
                 text = self.render(random.choice(rule["messages"]), ev)
                 texted = rule.get("sms", True) is not False
+                if SHOTS and SHOTS.wants(ev, rule):
+                    SHOTS.request(ev, rule)   # a picture for the display: silent, so quiet mode doesn't apply
                 if QUIET and QUIET.active(now) and not rule.get("urgent"):
                     log.info("alert %s suppressed (quiet mode)", name)
                     if texted:   # only with sms.during_quiet; the relay keeps its own cooldown here
@@ -2108,6 +2118,8 @@ class QuietMode:
 
 
 QUIET: Optional[QuietMode] = None
+SHOTS: Optional["camshots.CameraShots"] = None   # camera pictures of person alerts (hud.camera_shots)
+INFRA: Optional["infra.Infrastructure"] = None   # daily patch check of the servers (infrastructure)
 ON_DEMAND_LOCK: Optional[asyncio.Lock] = None
 
 
@@ -2440,7 +2452,7 @@ class TrafficMonitor:
             subtypes = " ".join(e.get("event_subtypes") or []).lower()
             item = {"id": "ev:" + str(e.get("id")), "type": e.get("event_type"), "severity": e.get("severity"),
                     "subtypes": e.get("event_subtypes") or [], "text": spoken_headline(e.get("headline", "")),
-                    "miles": self.distance(pt), "updated": e.get("updated")}
+                    "point": pt, "miles": self.distance(pt), "updated": e.get("updated")}
             item["accident"] = e.get("event_type") == "INCIDENT" and any(w in subtypes for w in self.ACCIDENT_WORDS)
             if e.get("event_type") == "INCIDENT":
                 incidents.append(item)
@@ -2486,7 +2498,7 @@ class TrafficMonitor:
                                                        name(p["ending_cross_street"]))
                 text = "%s closed%s, %s" % (roads, between, (desc or "work zone").lower())
             fid = f.get("id") or core.get("data_source_id", "") + roads + p.get("start_date", "")
-            found.append({"id": "wz:" + str(fid), "type": "CLOSURE", "text": text, "miles": self.distance(pt),
+            found.append({"id": "wz:" + str(fid), "type": "CLOSURE", "text": text, "point": pt, "miles": self.distance(pt),
                           "until": end.astimezone().strftime("%b %-d") if end else None, "accident": False})
         self._wz_closures = found
         self.last_closures_ok = time.time()
@@ -2835,9 +2847,38 @@ async def scheduler(cfg: dict) -> None:
         log.info("vehicle checks: %s", ", ".join(VEHICLES.names.values()) or "none")
     if (cfg.get("hud") or {}).get("enabled"):
         import hud
+        global SHOTS
+        SHOTS = camshots.CameraShots(cfg, tracker=lambda: MQTT.unifi if MQTT else None)
         hud_task = asyncio.create_task(hud.serve(sys.modules[__name__], cfg))
         hud_task.add_done_callback(lambda t: t.cancelled() or t.exception() and
                                    log.error("HUD stopped: %r", t.exception()))
+    global INFRA
+    INFRA = infra.Infrastructure(cfg)
+    if INFRA.enabled:
+        infra_task = asyncio.create_task(INFRA.run())
+        log.info("server check: daily at %02d:%02d, %d host(s) known", INFRA.at[0], INFRA.at[1], len(INFRA.hosts))
+    mobile_cfg = cfg.get('mobile') or {}
+    if mobile_cfg.get('enabled'):
+        import hud
+        from companion import Companion
+        def travel():
+            home = (cfg.get("feeds") or {}).get("home") or (cfg.get("traffic") or {}).get("home")
+            data = {"home": {"lat":home["lat"],"lon":home["lng"]} if home else None, "roads": [],
+                    "coverage": "Road feed unavailable"}
+            if TRAFFIC:
+                seen = min(TRAFFIC.last_events_ok, TRAFFIC.last_closures_ok)
+                fresh = (0 < time.time()-TRAFFIC.last_events_ok < float(TRAFFIC.tcfg.get("events_poll_minutes",5))*180 and
+                         0 < time.time()-TRAFFIC.last_closures_ok < float(TRAFFIC.tcfg.get("closures_poll_minutes",20))*180)
+                data.update(coverage=f"{TRAFFIC.county} County · Data provided by 511.org", fresh=fresh, at=seen)
+                incidents = {r["id"]:r for r in TRAFFIC.incidents+TRAFFIC.closures}
+                for r in incidents.values():
+                    if r.get("point"):
+                        data["roads"].append({"lat":r["point"][1],"lon":r["point"][0],"text":r["text"]})
+            return data
+        service = Companion(JOURNAL, mobile_cfg, alerter.sms.client, cfg.get("llm"), travel)
+        mobile_task = asyncio.create_task(service.serve(lambda: hud.mobile_snapshot(sys.modules[__name__], cfg)))
+        mobile_task.add_done_callback(lambda t: t.cancelled() or t.exception() and
+                                      log.error("Mobile service stopped: %r", t.exception()))
     if (cfg.get("homekit") or {}).get("enabled"):
         # At boot the LaunchDaemon can start before the network is up, and the
         # HomeKit accessory needs it (local address, mDNS). Keep retrying in the
@@ -2950,7 +2991,9 @@ async def maintenance(cfg, alerter):
                 for ev in CONDITIONS.tick(now.timestamp()):
                     alerter.submit(ev)
             if now.timestamp() - last_forecast >= 60:
-                JOURNAL.put('energy:forecast', energy_forecast(now.timestamp()))
+                forecast = energy_forecast(now.timestamp())
+                JOURNAL.put('energy:forecast', forecast)
+                protection.power_sample(JOURNAL, JOURNAL.get('energy:latest'), forecast, cfg, now.timestamp())
                 last_forecast = now.timestamp()
             JOURNAL.put('runtime', {'at': now.timestamp(), 'quiet': bool(QUIET and QUIET.active()),
                                    'upcoming': [{'name': b['name'], 'at': when.timestamp(), 'homepods': b['homepods']}
@@ -3020,6 +3063,19 @@ def main() -> int:
     sm = sub.add_parser("sms", help="send a test text through ClickSend (sms: in config.yaml)")
     sm.add_argument("text")
     sm.add_argument("--to", action="append", help="phone number in international format (default: sms.to)")
+    hosts = sub.add_parser("hosts", help="check the servers now (infrastructure: in config.yaml)")
+    hosts.add_argument("--email", action="store_true", help="also mail the report")
+    import campus
+    campus.arguments(sub)
+    mobile_pair = sub.add_parser('mobile-pair', help='issue a private iPhone pairing link')
+    mobile_pair.add_argument('name')
+    mobile_pair.add_argument('--read-only', action='store_true', help='household viewing only')
+    mobile_pair.add_argument('--host', help='Mac hostname or IPv4 address reachable from the phone')
+    sub.add_parser('mobile-position',help='show a consenting phone’s current private trip ping').add_argument('id')
+    sub.add_parser('mobile-devices', help='list paired phones')
+    sub.add_parser('mobile-revoke', help='revoke a phone and cancel its pending plans').add_argument('id')
+    for name, description in [('guard', 'ask Jarvis for practical safety advice'), ('destination', 'research a public venue using cited web sources')]:
+        sub.add_parser(name, help=description).add_argument('question', nargs='?', help='omit to enter privately at the prompt')
     args = ap.parse_args()
 
     config_path = Path(args.config)
@@ -3027,10 +3083,29 @@ def main() -> int:
     cfg = load_config(config_path)
     setup_logging(cfg if args.cmd == "run" else {}, args.verbose)
 
+    if args.cmd in ('guard', 'destination'):
+        from guardian import Guardian
+        question = args.question or input('Ask Jarvis: ').strip()
+        if not question or len(question) > 4000:
+            print('Enter a question up to 4,000 characters.', file=sys.stderr)
+            return 2
+        reply = asyncio.run(Guardian(cfg['llm']).respond({'question': question}, args.cmd == 'destination'))
+        print(reply['text'])
+        for ref in reply['sources']:
+            print(f"{ref['title']} · {ref['url']}")
+        return 0 if reply['available'] else 1
+
     global JOURNAL, CONDITIONS, PLANNER
     JOURNAL = open_journal(cfg)
     CONDITIONS = ConditionEngine(JOURNAL, cfg.get('conditions') or [])
     PLANNER = EnergyPlanner(JOURNAL, cfg['energy_planning']) if cfg['energy_planning'].get('enabled', True) else None
+    if args.cmd.startswith('campus-'):
+        campus.cli(args, JOURNAL, cfg.get('mobile') or {})
+        return 0
+    if args.cmd.startswith('mobile-'):
+        from companion import cli
+        cli(args, JOURNAL, cfg.get('mobile') or {})
+        return 0
     if args.cmd == 'run':
         JOURNAL.recover()
     if args.cmd in ('status', 'doctor', 'history', 'forecast', 'dashboard', 'replay', 'ack', 'snooze', 'quiet'):
@@ -3064,6 +3139,12 @@ def main() -> int:
         return cameras_cmd(cfg, args.watch)
     elif args.cmd == "pair":
         return asyncio.run(pair_device(args.device, args.pin_file, cfg.get("assistant_name", "Hearth")))
+    elif args.cmd == "hosts":
+        servers = infra.Infrastructure(cfg)
+        servers.check_all()
+        print(servers.report()[1])
+        if args.email:
+            servers.mail()
     elif args.cmd == "sms":
         return asyncio.run(smsmod.send_test(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), args.text, args.to))
     elif args.cmd == "say":

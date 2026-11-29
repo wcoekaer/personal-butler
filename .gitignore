@@ -15,3 +15,7 @@ helpers/build/
 helpers/JarvisHome/build/
 helpers/JarvisHome/build-check/
 helpers/JarvisHome/*.xcodeproj/
+
+# Xcode per-user state and local build products
+ios/**/xcuserdata/
+ios/DerivedData/

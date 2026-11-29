@@ -1,0 +1,278 @@
+{
+  "id": "harbor",
+  "name": "Harbor Learning & Health · practice",
+  "drill": true,
+  "verifier": "Practice safety coordinator",
+  "reviewed": 1795507200,
+  "valid_until": 1798099200,
+  "emergency": "911",
+  "instructions": "Follow the latest instructions from your institution. For urgent help use the listed urgent call option.",
+  "services": [
+    {
+      "id": "pickup",
+      "name": "Pickup office",
+      "action": "pickup",
+      "roles": [
+        "elementary",
+        "high"
+      ],
+      "team": "school",
+      "hours": "School days · through the last practice",
+      "instructions": "Stay with the known office adult while they check the authorized pickup list. Enter a pickup point only if you wish.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550110",
+      "mode": "queue"
+    },
+    {
+      "id": "trusted",
+      "name": "Trusted adult",
+      "action": "trusted",
+      "roles": [
+        "elementary",
+        "high"
+      ],
+      "team": "school",
+      "hours": "School days · during activities",
+      "instructions": "Ask the adult at the staffed desk to meet you.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550111",
+      "mode": "queue"
+    },
+    {
+      "id": "reunite",
+      "name": "Family reunification desk",
+      "action": "reunification",
+      "roles": [
+        "elementary"
+      ],
+      "team": "school",
+      "hours": "When activated by the school",
+      "instructions": "Follow the location in the current official notice. Staff verify identity and authorization before release.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550112",
+      "mode": "queue"
+    },
+    {
+      "id": "counselor",
+      "name": "Counseling office",
+      "action": "private",
+      "roles": [
+        "middle",
+        "college"
+      ],
+      "team": "counseling",
+      "hours": "Weekdays · school hours",
+      "instructions": "Ask for a private conversation. You can leave the message field blank.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550113",
+      "mode": "queue"
+    },
+    {
+      "id": "alternate",
+      "name": "Alternate safeguarding contact",
+      "action": "alternate",
+      "roles": [
+        "middle",
+        "high"
+      ],
+      "team": "safeguarding",
+      "hours": "Weekdays · school hours",
+      "instructions": "Choose this team if the usual adult is involved in your concern.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550114",
+      "mode": "queue"
+    },
+    {
+      "id": "urgent",
+      "name": "Campus help desk",
+      "action": "urgent",
+      "roles": [
+        "middle",
+        "college",
+        "teacher"
+      ],
+      "team": "response",
+      "hours": "All hours",
+      "instructions": "Use the urgent phone option for immediate help.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550115",
+      "mode": "queue"
+    },
+    {
+      "id": "escort",
+      "name": "Walking escort",
+      "action": "escort",
+      "roles": [
+        "high",
+        "college",
+        "hospital_staff"
+      ],
+      "team": "escort",
+      "hours": "Evenings · 6 pm–midnight",
+      "instructions": "Request an escort and agree on a public meeting point.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550116",
+      "mode": "queue",
+      "waiting_place": "Staffed reception desk",
+      "staffed_until": 1795568400
+    },
+    {
+      "id": "shuttle",
+      "name": "Accessible shuttle",
+      "action": "shuttle",
+      "roles": [
+        "college"
+      ],
+      "team": "escort",
+      "hours": "Evenings · 6 pm–midnight",
+      "instructions": "Call for accessible boarding and current pickup availability.",
+      "accessibility": "Step-free boarding available on request.",
+      "fallback": "+12025550117",
+      "mode": "call"
+    },
+    {
+      "id": "class_help",
+      "name": "Class accountability office",
+      "action": "accountability",
+      "roles": [
+        "teacher"
+      ],
+      "team": "school",
+      "hours": "School days · during events",
+      "instructions": "Ask for help reconciling a class count or a receiving-adult handoff.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550118",
+      "mode": "queue"
+    },
+    {
+      "id": "colleague",
+      "name": "Colleague support",
+      "action": "colleague",
+      "roles": [
+        "hospital_staff",
+        "teacher"
+      ],
+      "team": "colleague",
+      "hours": "During staffed shifts",
+      "instructions": "Request a colleague. Include only the desk or unit you choose to share.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550119",
+      "mode": "queue"
+    },
+    {
+      "id": "security",
+      "name": "Hospital security",
+      "action": "security",
+      "roles": [
+        "hospital_staff"
+      ],
+      "team": "security",
+      "hours": "All hours",
+      "instructions": "Use the hospital’s security line for immediate assistance.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550120",
+      "mode": "call"
+    },
+    {
+      "id": "clinical",
+      "name": "Clinical assistance",
+      "action": "clinical",
+      "roles": [
+        "patient",
+        "hospital_staff"
+      ],
+      "team": "clinical",
+      "hours": "All hours",
+      "instructions": "At the bedside, use the nurse call button for clinical assistance.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550121",
+      "mode": "call"
+    },
+    {
+      "id": "near_miss",
+      "name": "Near-miss follow-up",
+      "action": "near_miss",
+      "roles": [
+        "hospital_staff"
+      ],
+      "team": "staff_support",
+      "hours": "Weekdays · business hours",
+      "instructions": "Describe what happened and ask for follow-up. Omit patient identifiers.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550122",
+      "mode": "queue"
+    },
+    {
+      "id": "bedside",
+      "name": "Private staff conversation",
+      "action": "private",
+      "roles": [
+        "patient"
+      ],
+      "team": "patient_support",
+      "hours": "During staffed shifts",
+      "instructions": "Show the silent message card or request a private conversation.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550123",
+      "mode": "queue"
+    },
+    {
+      "id": "interpreter",
+      "name": "Interpreter service",
+      "action": "interpreter",
+      "roles": [
+        "patient"
+      ],
+      "team": "patient_support",
+      "hours": "All hours",
+      "instructions": "Ask for a professional interpreter and your preferred language.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550124",
+      "mode": "queue"
+    },
+    {
+      "id": "advocate",
+      "name": "Patient advocate",
+      "action": "advocate",
+      "roles": [
+        "patient"
+      ],
+      "team": "patient_support",
+      "hours": "Weekdays · business hours",
+      "instructions": "Ask to discuss a concern with patient experience.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550125",
+      "mode": "queue"
+    },
+    {
+      "id": "pickup_access",
+      "name": "Accessible visitor pickup",
+      "action": "accessible_pickup",
+      "roles": [
+        "patient"
+      ],
+      "team": "escort",
+      "hours": "During visiting hours",
+      "instructions": "Ask reception for the accessible pickup entrance and assistance.",
+      "accessibility": "Text requests are available for queued services. Ask staff about step-free access.",
+      "fallback": "+12025550126",
+      "mode": "queue"
+    }
+  ],
+  "groups": [
+    {
+      "id": "class_b",
+      "name": "Class B · practice roster",
+      "members": [
+        {
+          "id": "pupil_a",
+          "name": "Alex Example"
+        },
+        {
+          "id": "pupil_b",
+          "name": "Sam Example"
+        }
+      ]
+    }
+  ]
+}

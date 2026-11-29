@@ -78,7 +78,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # install.s
 
 ./install.sh daemon                           # start at boot (asks for sudo; run in a real terminal)
 ./install.sh context                          # calendar / reminders / mail helper (optional)
-./install.sh homekit-bridge                   # Apple Home -> MQTT bridge (optional, section 7)
+./install.sh homekit-bridge                   # Apple Home -> MQTT bridge + its watchdog (optional, section 7)
 ```
 
 After changing `config.yaml` or the code: `./install.sh restart`.
@@ -126,9 +126,10 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `vehicles` | Tesla checks: software update ready, tire pressure below recommended |
 | `homekit` | the Siri accessory: switches, setup code, acknowledgements, quiet mode |
 | `email_reports` | email a briefing's audio (`to`, `broadcasts`, `format`) after it plays |
+| `infrastructure` | daily patch check of your servers over SSH, mailed each morning and shown on the HUD (section 5) |
 | `sms` | text alerts by SMS through ClickSend (`to`, filters, cost guards; section 6) |
 | `overnight` | the window (`from`/`to`) the 07:00 overnight recap covers |
-| `hud` | wall display: port, refresh, remote publishing, `music` |
+| `hud` | wall display: port, refresh, remote publishing, `music`, `camera_shots` (a picture of each person alert), `radar_map` (satellite picture under the radar) |
 | other | `log_file`, `archive_dir` (briefing scripts), `context_file`, `memory_count`, `flourish_probability`, `failure_message` |
 | `alerts`, `alert_homepods` | real-time alert rules (section 6) |
 
@@ -202,6 +203,39 @@ ready (`available`/`scheduled`) is announced once per version; a tire `tire_low_
 below the car's recommended cold pressure (or with a TPMS warning) is announced once and
 re-armed when the tires are back within half that. Both are listed in briefings and flagged
 on the HUD while they last.
+
+### Servers: daily patch check
+
+`infrastructure` (`infra.py`) logs in to each of your servers once a day over SSH and asks, without
+changing anything:
+
+- how many package updates are waiting (`dnf`/`yum check-update`) and how many of them are security updates;
+- whether Ksplice is set up, and how many live kernel (and user-space) updates are waiting;
+- how full the root disk is, the uptime, and whether the system recommends a reboot.
+
+The hosts are the ones listed under `hosts`, plus, with `oci.profiles`, every running instance the OCI
+command line tool finds for those profiles in every region the tenancy subscribes to (reached at its
+public address). Each needs a key-based login that works without a prompt and passwordless `sudo`.
+A host seen for the first time has its SSH host key accepted once; a changed key is refused.
+
+When the check finishes, the result is mailed to `email.to` (or to `email_reports.to`) with the worst
+hosts first, and the display lists the hosts in its Network and Infrastructure panel. A morning the
+Mac was off is caught up when Jarvis next runs.
+
+| Shown as | Meaning |
+|---|---|
+| red, `disk 98%` or `down` | the root disk is at `disk_crit_percent` (97) or more, or a host that used to answer no longer does |
+| amber, a number | that many security updates are waiting |
+| amber, `k5` | only Ksplice updates are waiting (5 of them) |
+| amber, `?` or `k?` | the host could not say (the package query failed, or Ksplice has no update list) |
+| amber, `disk 92%` | the root disk is at `disk_warn_percent` (90) or more |
+| green, `ok` | nothing security-relevant is waiting |
+
+A failed query is reported as unknown, never as "nothing waiting". On a host with less than `min_free_mb`
+(2000) free on the root disk the package query is left out altogether, because it refreshes repository data
+there; such a host shows `?` until it has room again. Instances without a public address,
+and hosts that never answered, are listed in the mail under "Not checked" and left off the display.
+Run it by hand with `./jarvis hosts` (add `--email` to mail the report).
 
 ## 6. Real-time alerts
 
@@ -341,6 +375,36 @@ reading can flicker hundreds of times an hour.
 - **Launching:** launchd starts the app through `open -W`. A Catalyst app exec'd directly by
   launchd aborts with `_mainSceneIdentifier should have been set`.
 
+**Bridge topics besides the accessory values** (all retained):
+
+| Topic | Contents |
+|---|---|
+| `homekit/inventory` | every accessory as `home/room/accessory`; Jarvis prunes topics of removed ones |
+| `homekit/bridge/accessories` | per accessory: manufacturer, model, firmware, reachable, bridged, service names |
+| `homekit/bridge/heartbeat` | every minute: `ts`, `started_at`, `pid`, `authorized`, `homes`, `accessories`, `watched`, `notifications` (count since start), `last_notification_at`, `last_notification` |
+
+**Watchdog** (`com.jarvis.homekit-watchdog`, `helpers/homekit_watchdog.py`): launchd's
+KeepAlive only covers a crash. The watchdog also restarts the bridge when it hangs or stops
+publishing, or when HomeKit stops delivering change notifications (seen after Home
+configuration syncs: values change in Home but no notification reaches the bridge). A
+fresh start reads every value once and subscribes again. It restarts the app when:
+
+- the process has been gone for 2 minutes and launchd hasn't brought it back,
+- there's been no heartbeat for 5 minutes (`--heartbeat-minutes`), or
+- there's been no change notification for 6 hours (`--stall-hours`; `0` turns this off). In a
+  house where nothing changes for 6 hours, this means one restart, with one read per
+  characteristic, every 6 hours.
+
+A bridge build without the heartbeat is judged by its 30-minute snapshot instead
+(`--quiet-minutes`, 40). It never judges while its own broker connection is down or less
+than 5 minutes old, gives a restarted bridge 10 minutes (`--grace-minutes`), and restarts
+it at most 3 times an hour (`--max-per-hour`). It restarts the bridge by quitting the app
+and letting `open -W` exit; killing `open` would leave the app running. Each restart goes
+to `~/Library/Logs/jarvis/homekit-watchdog.log` and is published retained on
+`jarvis/homekit-watchdog`. `./install.sh homekit-bridge` installs the watchdog too, and
+`./install.sh homekit-watchdog` installs it on its own. Add `--dry-run` to log decisions
+without restarting.
+
 ### Speakers that require pairing (HomeView, Apple TV)
 
 HomePods accept Jarvis's audio without pairing (`./jarvis devices` shows them as
@@ -385,6 +449,7 @@ Messages on `jarvis/say` respect quiet mode unless `"urgent": true` is set.
 | `com.jarvis.homepod` | the daemon (`/Library/LaunchDaemons`, or a LaunchAgent with `./install.sh agent`) |
 | `com.jarvis.context` | JarvisContext, every 5 min (LaunchAgent) |
 | `com.jarvis.homekit` | JarvisHome bridge (LaunchAgent, kept alive) |
+| `com.jarvis.homekit-watchdog` | restarts the bridge when it dies, hangs or HomeKit notifications stall (LaunchAgent) |
 | `~/Library/Logs/jarvis/` | `jarvis.log`, `scripts/` (text of every briefing), `alerts.jsonl`, helper logs |
 | `~/Library/Caches/jarvis/` | MQTT values and topic catalog, UniFi/energy/airspace/traffic state, `feeds/`, alert audio |
 
@@ -392,6 +457,7 @@ Messages on `jarvis/say` respect quiet mode unless `"urgent": true` is set.
 ./install.sh status | restart | uninstall
 ./jarvis next                      # upcoming broadcasts
 ./jarvis cameras [--watch]         # cameras seen in detections
+./jarvis hosts [--email]           # check the servers now (infrastructure:)
 tail -f ~/Library/Logs/jarvis/jarvis.log
 ```
 
@@ -496,11 +562,14 @@ It shows:
 
 - the battery core with solar, house and battery flows and a 24-hour energy trace
 - weather and indoor and outdoor air
-- network and WAN status
-- an airspace radar with drones (amber), low aircraft that are announced (red: within
+- network and WAN status, and under it the servers from the daily patch check, worst first
+- an airspace radar with drones (amber: a sighting stays listed for `airspace.display_minutes`,
+  30 by default, with its radar dot for the first 15), low aircraft that are announced (red: within
   `feeds.low_aircraft.radius_miles` and below `max_altitude_ft_agl`), and other aircraft within
-  `display_radius_miles` below `display_max_altitude_ft_agl` (orange, shown only, never announced)
-- locks, open doors and camera detections
+  `display_radius_miles` below `display_max_altitude_ft_agl` (orange, shown only, never announced);
+  optionally over a soft satellite picture of the area
+- locks, open doors and camera detections, and for 30 minutes after a person alert a picture
+  from that camera
 - an RF scanner line under the radar (emitters, Remote ID per hour, last drone-like detection)
 - hazards (earthquakes, wildfires, satellite heat detections, geomagnetic storms, airport ground
   stops/closures/delays, visible launches, tsunami bulletins, breaking news, GDACS disasters,
@@ -524,10 +593,85 @@ Configure it under `hud:` in `config.yaml`.
   ffmpeg reads). A ♪ button on the display starts and stops a seamless, quiet loop
   (`volume`), which dips to `duck` while Jarvis speaks. The choice is remembered per display.
   With `publish: true` the remote page gets it too, encrypted like the voice audio.
+- **Satellite picture under the radar:** with `hud.radar_map.enabled`, the airspace radar lies
+  over a soft satellite picture of the surroundings: north up, centred on `feeds.home`, 3 miles
+  from the centre to the rim, like the radar. Jarvis fetches it once (again only when the home
+  or the source changes) and keeps it under `~/Library/Caches/jarvis`. The display greys, dims
+  and tints it; `opacity` (0 to 1, default 0.65) sets how strongly it shows. The default source
+  is USGS The National Map orthoimagery: public domain, no key, United States only. Elsewhere,
+  set `source` to any service that exports an image for a Web Mercator bounding box, and
+  `credit` to what its terms require (shown in the footer). The request tells that service
+  where the house is. The remote page gets the picture encrypted, because it is centred on
+  the house.
+- **Picture of a person alert:** with `hud.camera_shots.enabled`, each alert for a person (a
+  `detection` rule that fires, also in quiet mode, when nothing is spoken) puts one picture
+  from that camera in the Perimeter panel, on the local display and on the remote page. Click
+  it to see it large. Up to `keep` pictures are on show, the newest large and earlier ones
+  small, each for `keep_minutes` (30). Then the picture is deleted on the Mac and its file on
+  the web server is emptied. On the server the pictures are encrypted like the status and
+  live in a fixed set of files (`shot-0.enc` and so on), so nothing accumulates there.
+  The picture comes over MQTT from the UniFi Protect bridge
+  ([homebridge-unifi-protect](https://github.com/hjdhjd/homebridge-unifi-protect/blob/main/docs/MQTT.md):
+  `true` on `<camera MAC>/snapshot/set` makes it publish `<camera MAC>/snapshot`), so the
+  camera's MAC must be in `mqtt.unifi.camera_macs`. It is taken a few seconds after the
+  detection: someone who only crossed the edge of the view may already be out of it. Add
+  `snapshot: false` to an alert rule to leave its cameras out.
 
 Apple's HomeView has no third-party SDK or App Store (launch, Nov 2026): third-party
 content comes only from a paired iPhone (small widgets, CarPlay audio/video apps). The
 display is therefore a web page; check that HomeView's Safari keeps it on screen.
+
+### Native iPhone and iPad companion
+
+Open [ios/Jarvis.xcodeproj](ios/Jarvis.xcodeproj) in Xcode, select the **Jarvis** scheme and run on an iOS 17 or newer simulator. For a physical device, set your signing team on both Jarvis and JarvisShare. Choose an available app bundle identifier, its matching .Share child identifier, and a registered App Group shared by both targets. Set JARVIS_APP_GROUP to that group in project Build Settings. The project includes the sources, assets and shared scheme.
+
+Xcode writes your signing team into the project file. To keep it out of your commits, set up the `stripteam`
+filter described in [.gitattributes](.gitattributes) once per clone: it blanks the team when the file is staged
+and restores yours (`JARVIS_TEAM_ID` in `.env`) on checkout.
+
+Journey and Guard share a private offline arrival plan. **Something changed** helps revise a pickup or find another accessible route. **I feel overwhelmed** switches to one readable action. Three fictional drills let you practice both branches of a change. [Personal safety features and optional pickup-reply setup](docs/personal-safety.md#arrival-changes-and-personal-awareness).
+
+**Try it locally.** On first launch, **Now → Preview household drill** shows a sample incident and its evidence. For an end-to-end simulator drill, run `.venv/bin/python drills.py --serve` on the Mac. Paste its disposable pairing link in the app’s Connection settings. This service uses a temporary database, simulated readings and a simulated SMS provider. Stop it with Ctrl-C during a local check-in to test the offline experience.
+
+**Pair with your Jarvis daemon.**
+
+1. Add the following block to your private `config.yaml`. Keep the contact map empty to use local reminders only.
+
+   ```yaml
+   mobile:
+     enabled: true
+     port: 8791
+     trusted_contacts: {}
+     # To authorize an SMS recipient, use a name and a quoted international number.
+     # trusted_contacts: {"Chosen contact": "+15555550123"}
+   ```
+
+2. Apply the configuration using `./install.sh restart` for a launchd install, or restart your foreground `./jarvis run`. The companion uses its own TLS listener. It works with the wall HUD disabled. Trusted-contact SMS uses the ClickSend credentials in the daemon’s environment.
+3. Run `./jarvis mobile-pair "My iPhone"` as the account that owns the Jarvis journal. Paste the **entire private link** into **Connection → Pair with Mac**. The link contains a device credential and the fingerprint of the Mac’s TLS certificate. Use `--host hostname` to select an address reachable from the phone. The phone stores the credential in Keychain. Add `--read-only` when pairing a device that should only view household data.
+4. For access away from home, use a reachable paired address over your private network or enter your existing encrypted HUD link under **Encrypted remote display**. The mirror supplies read-only snapshots. Commands and server check-ins use the paired connection.
+5. Use `./jarvis mobile-devices` and `./jarvis mobile-revoke DEVICE_ID` on the Mac to revoke access and cancel armed plans for a lost phone. A message already submitted can still arrive.
+
+**Household observations.** The wall HUD shows source coverage and timestamps in each panel. Open the journal dashboard or the phone timeline for related observations, estimates and recoveries. The Home battery reserve incident opens at the configured planning reserve and closes on a fresh reading three percentage points higher. A low battery alone cannot establish a utility outage. A configured persistent condition can supply a separate observed outage. The Mac dashboard also shows masked, per-recipient SMS submission results.
+
+**Personal check-ins.** Local reminders use iOS notifications. An optional server plan records the chosen contact and deadline after explicit authorization. The phone requests reminders at the deadline, five minutes late and ten minutes late. At ten minutes late Jarvis attempts one authorized text. Older clients retain their original five-minute grace period. A deadline more than one hour overdue expires. Changing or finishing an armed plan requires confirmation from the Mac. The screen shows the last confirmed server receipt. A provider acceptance records submission. A contact can relay the code in the message so the user can confirm receipt. An interrupted submission has an unknown outcome and is never automatically retried. Server plan receipts expire after 30 days.
+
+**Sensor alerts and the portal.** A trip with an authorized contact can report phone impacts, possible safety sounds and user-reported observations to the Mac. The Mac gives the user 30 seconds to cancel or request immediate contact notification. The encrypted web portal shows a card for each paired phone with connection freshness, warnings, check-in and contact status. Coordinates appear only for a trip whose location was explicitly shared with the portal. Motion and microphone monitoring pause when Jarvis is backgrounded or locked.
+
+**Private notes and help.** Private notes are stored in protected files on the phone, excluded from backups, and pruned when the app opens or becomes active. Preview selected notes before sharing. **Get Help** uses native call, message and share interfaces with locally chosen numbers and locations. The departure briefing combines an Apple Maps driving estimate with dated reports for the household area.
+
+**Leaving and reaching someone.** Open **Guard → Help me leave** for a backup ride, directions or an editable pickup request. **Rescue call** plays an immediate or delayed scripted cue with an optional animated host. For a live listener or video call, choose Phone or FaceTime. **Safe contact today** selects a direct number through local midnight. Changing an active trip’s automatic alerts requires separate confirmation from the Mac.
+
+**Encounter reviews.** In **Timeline → Private notes**, link the observations you choose. Review their timestamps, channel and proximity, export those entries, or preview the summary before sending it to Guard.
+
+**School and hospital help.** Open **Get Help → Get help here** for role-specific school and hospital services, family updates, staff acknowledgment and private class accountability. **Get Help → School emergency help** offers silent local guidance and U.S. emergency calling. Authorized school and district bulletins persist until an explicit all-clear. Try the fictional district, including a disconnected student and family reunification, with `.venv/bin/python drills.py --school-drill --port 18942`. Institutions issue access separately from household pairing. Staff and shared kiosks can use the browser portal. **Get Help → Oracle Radio** opens a configured Oracle workspace with the intended channel shown in Jarvis. [Institution setup, workflows and radio support](docs/institution-help.md)
+
+**Replay and draft a handoff.** Run the following from the repository root for a synthetic reserve incident, a late observation and a rejected contact notification. The optional handoff command also accepts an authorized JSON incident with a title, timestamped entries and optional questions.
+
+```sh
+.venv/bin/python drills.py
+.venv/bin/python drills.py --handoff > /tmp/jarvis-drill-incident.json
+.venv/bin/python tools/handoff.py /tmp/jarvis-drill-incident.json
+```
 
 ## 11. Privacy
 
@@ -535,6 +679,14 @@ display is therefore a web page; check that HomeView's Safari keeps it on screen
   setup code). The repo has only `.env.example` and `config.example.yaml`.
 - **Wall display:** the remote copy is encrypted end to end. The local one needs
   `HUD_TOKEN`.
+- **Radar map** (`hud.radar_map`): one request to the imagery service carries the home
+  position. The picture stays on the Mac and, encrypted, on the web server.
+- **Camera pictures** (`hud.camera_shots`): kept for `keep_minutes` only, on the Mac under
+  `~/Library/Caches/jarvis/hud-shots` and encrypted on the web server; both copies are
+  removed when the time is up, also after a restart.
+- **Server check** (`infrastructure`): the script in `infra.py` (`REMOTE`) is all that runs on a host, and
+  it only reads. Host names and their patch state are in the status the display gets, so they also reach
+  the remote page (encrypted) and the morning mail.
 - **API keys:** they never appear in logs; services whose responses echo keys are never
   logged.
 - **Pairing state:** briefing text, alert history and the HomeKit pairing state stay

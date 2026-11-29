@@ -1,0 +1,13 @@
+{
+  "assistant":"Jarvis","location":"Simulated household","generated":"2026-11-24T09:15:00","generated_at":1795536900,
+  "energy":{"soc":18,"solar_kw":1.2,"house_kw":3.4,"remaining_kwh":12},
+  "weather":{"temp":57,"humidity":68,"alerts":[{"event":"Wind advisory","severity":"Moderate"}]},
+  "security":{"locks":[{"name":"Front door","state":"locked"}]},
+  "network":{"internet":"up","rtt_ms":14},"airspace":{"sensor":"offline"},
+  "traffic":{"updated":"9:12 AM","closures":[{"text":"Demonstration road closure"}],"credit":"Simulated traffic"},
+  "vehicles":[{"name":"Car","battery":72,"range":198}],
+  "coverage":{"energy":[{"name":"Battery telemetry","at":1795536840,"state":"current"}],"airspace":[{"name":"Remote ID","at":1795534800,"state":"offline"}]},
+  "incidents":[{"id":"drill","title":"Home battery reserve","started":1795536000,"updated":1795536840,"resolved":false,
+    "entries":[{"at":1795536000,"source":"Battery monitor","kind":"measurement","text":"Battery crossed the 20% reserve."},
+               {"at":1795536840,"source":"Battery monitor","kind":"measurement","text":"Charge 18% · house 3.4 kW · solar 1.2 kW"}]}]
+}

@@ -1,0 +1,6 @@
+# The Apple developer team id stays out of this repository. The "stripteam" filter blanks it when the Xcode
+# project is staged and puts yours back (JARVIS_TEAM_ID in .env) on checkout. Set it up once per clone:
+#   git config filter.stripteam.clean "sed -E 's/DEVELOPMENT_TEAM = [A-Z0-9]{10};/DEVELOPMENT_TEAM = \"\";/'"
+#   git config filter.stripteam.smudge "sh -c 'T=\$(sed -n s/^JARVIS_TEAM_ID=//p .env 2>/dev/null); if [ -n \"\$T\" ]; then sed -E \"s/DEVELOPMENT_TEAM = \\\"\\\";/DEVELOPMENT_TEAM = \$T;/\"; else cat; fi'"
+# Without that setup the file is stored as it is: check `git diff --cached` for DEVELOPMENT_TEAM before you commit.
+ios/Jarvis.xcodeproj/project.pbxproj filter=stripteam

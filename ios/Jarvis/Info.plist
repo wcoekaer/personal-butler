@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+<key>CFBundleName</key><string>Jarvis</string>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+<key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+<key>JarvisAppGroup</key><string>$(JARVIS_APP_GROUP)</string>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+<key>NSLocalNetworkUsageDescription</key><string>Connect to the Jarvis service on your paired Mac for household status and controls.</string>
+<key>UIBackgroundModes</key><array><string>location</string></array>
+<key>NSMotionUsageDescription</key><string>Measure phone impacts during your chosen safety check-in.</string>
+<key>NSCameraUsageDescription</key><string>Take a photo to review before asking Jarvis about visible surroundings.</string>
+<key>NSMicrophoneUsageDescription</key><string>Dictate a question, classify a short sound sample or listen for selected sounds during an authorized safety check-in.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Transcribe the question you choose to dictate.</string>
+<key>NSLocationWhenInUseUsageDescription</key><string>Use your location for a chosen pin or share trip-limited location pings with your paired Mac.</string>
+</dict></plist>

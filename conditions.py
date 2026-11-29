@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+
+import protection
 import time
 
 
@@ -117,6 +119,9 @@ class ConditionEngine:
                 if state['clear_since'] is not None and now - state['clear_since'] >= float(rule.get('clear_minutes', 1)) * 60:
                     if state['alerted'] and rule.get('resolved_message'):
                         events.append(self.event(rule, state, now, True))
+                    elif state['alerted']:
+                        protection.record(self.store, key, rule['name'], 'close', state['observed_at'],
+                                          state['topic'], 'measurement', 'Condition cleared.', 'clear')
                     state.update(status='clear', alerted=False, last_alert=None, acknowledged=False, snoozed_until=0)
             self.store.put(key, state)
         return events
@@ -127,7 +132,7 @@ class ConditionEngine:
         text = rule['resolved_message' if resolved else 'message']
         for k, v in values.items():
             text = text.replace('{' + k + '}', str(v))
-        return {'kind': 'condition_resolved' if resolved else 'condition', 'condition_key': state['key'],
+        return {'kind': 'condition_resolved' if resolved else 'condition', 'condition_key': state['key'], 'observed_at': state['observed_at'], 'topic': state['topic'],
                 'rule': rule['name'], 'text': text, 'urgent': bool(rule.get('urgent')), 'homepods': rule.get('homepods'),
                 'volume': rule.get('volume')}
 

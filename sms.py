@@ -22,6 +22,7 @@ import collections
 import logging
 import os
 import time
+import uuid
 from typing import Dict, List, Optional
 
 log = logging.getLogger("jarvis.sms")
@@ -82,8 +83,11 @@ class ClickSend:
             return ["HTTP %d" % status]
         if status != 200 or data.get("response_code") != "SUCCESS":
             return ["%s: %s" % (data.get("response_code") or "HTTP %d" % status, data.get("response_msg") or "")]
+        messages = (data.get("data") or {}).get("messages")
+        if not isinstance(messages, list) or not messages:
+            return ["Missing submission receipt"]
         out = []
-        for m in (data.get("data") or {}).get("messages") or []:
+        for m in messages:
             if m.get("status") != "SUCCESS":
                 out.append("%s: %s" % (mask(m.get("to")), m.get("status")))
         return out
@@ -96,14 +100,23 @@ class ClickSend:
                     data = await r.json(content_type=None)
                 except ValueError:
                     data = None
+                if r.status >= 500 or not isinstance(data, dict):
+                    raise RuntimeError("SMS provider did not confirm the submission")
+                if data.get("response_code") == "SUCCESS":
+                    receipts = (data.get("data") or {}).get("messages") or []
+                    expected = sorted(n.lstrip("+") for n in to)
+                    received = sorted(str(item.get("to", "")).lstrip("+") for item in receipts)
+                    if expected != received or any(not item.get("status") for item in receipts):
+                        raise RuntimeError("Incomplete per-recipient submission receipts")
                 return self.problems(r.status, data)
 
 
 class SmsRelay:
     """Decides which spoken alerts become texts, formats them and sends them."""
 
-    def __init__(self, cfg: Optional[dict], assistant: str = "Hearth", client=None, clock=time.time):
+    def __init__(self, cfg: Optional[dict], assistant: str = "Hearth", client=None, clock=time.time, journal=None):
         cfg = cfg or {}
+        self.journal = journal
         self.cfg, self.clock = cfg, clock
         to = cfg.get("to") or []
         self.to = [str(n).strip() for n in (to if isinstance(to, list) else [to]) if str(n).strip()]
@@ -186,6 +199,22 @@ class SmsRelay:
 
     async def deliver(self, body: str, name: str = "test", to: Optional[List[str]] = None) -> bool:
         to = to or self.to
+        if self.journal:
+            accepted = True
+            for number in to:
+                rid = uuid.uuid4().hex
+                now = self.clock()
+                self.journal.execute('INSERT INTO sms_receipts VALUES(?,?,?,?,?,?)',
+                                     (rid,now,name,mask(number),'queued',now))
+                try:
+                    problems = await self.client.send([number],body)
+                    state = 'failed' if problems else 'accepted'
+                except Exception:
+                    state = 'unknown'
+                self.journal.execute('UPDATE sms_receipts SET status=?,updated=? WHERE id=?',
+                                     (state,self.clock(),rid))
+                accepted = accepted and state == 'accepted'
+            return accepted
         try:
             problems = await self.client.send(to, body)
         except Exception as e:  # network trouble must never affect the spoken alert

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>Get help here · Jarvis</title>
+    <link rel="stylesheet" href="/campus/portal.css" />
+    <script defer src="/campus/portal.js"></script>
+  </head>
+  <body>
+    <header>
+      <span class="brand">JARVIS</span
+      ><span id="institution">Institution services</span
+      ><button id="signout" hidden>Sign out</button>
+    </header>
+    <main>
+      <section id="login">
+        <h1>Get help here</h1>
+        <p>Open your institution’s private access link, or paste it below.</p>
+        <form id="access">
+          <label
+            >Institution access link<input
+              type="password"
+              id="link"
+              autocomplete="off"
+              required /></label
+          ><button>Connect</button>
+        </form>
+      </section>
+      <p id="status" role="status"></p>
+      <div id="work" hidden>
+        <div class="heading">
+          <div>
+            <p id="role" class="tag"></p>
+            <h1 id="title"></h1>
+          </div>
+          <div id="urgent"></div>
+        </div>
+        <p id="drill" class="drill" hidden>
+          Practice institution · simulated requests and calls
+        </p>
+        <div class="grid">
+          <section id="school-incident" class="wide"></section>
+          <section id="notices" class="wide"></section>
+          <section id="directory"></section>
+          <section id="receipts"></section>
+          <section id="queue" class="wide"></section>
+          <section id="rolls" class="wide"></section>
+          <section id="maintenance"></section>
+          <section id="publisher"></section>
+        </div>
+      </div>
+    </main>
+    <dialog id="dialog">
+      <form method="dialog"><button class="close">Close</button></form>
+      <div id="detail"></div>
+    </dialog>
+  </body>
+</html>

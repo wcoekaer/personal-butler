@@ -339,6 +339,8 @@ class MqttState:
         try:
             for topic, (payload, seen) in json.loads(self.cache.read_text()).items():
                 self.values[topic] = (payload, dt.datetime.fromisoformat(seen))
+                if self.unifi:
+                    self.unifi.availability(topic, payload, self.values[topic][1])
         except (OSError, ValueError):
             pass
 
@@ -553,6 +555,8 @@ class MqttState:
                     # take its value, never move the topic's time back to "unknown".
                     seen = held[1]
                 self.values[msg.topic] = (payload, seen)
+                if self.unifi:
+                    self.unifi.availability(msg.topic, payload, seen)
                 if not is_error:
                     self.values.pop(status_key, None)
         self._save()
@@ -611,6 +615,7 @@ class MqttState:
             label = spec.get("label", spec["topic"])
             if "count_value" in spec:
                 # e.g. how many of /unifi/protect/+/availability are "offline"
+                matched = [t for t in matched if not self.not_this_console(t, values)]
                 n = sum(1 for t in matched if fresh[t] == str(spec["count_value"]))
                 lines.append("- %s: %d of %d" % (label, n, len(matched)) if matched else
                              '- %s: UNKNOWN (no fresh device observations)' % label)
@@ -641,7 +646,7 @@ class MqttState:
                 cams = []
                 for mac, name in sorted(self.unifi.camera_macs.items(), key=lambda kv: kv[1]):
                     avail = values.get("/unifi/protect/%s/availability" % mac)
-                    if avail:
+                    if avail and not self.not_this_console("/unifi/protect/%s/availability" % mac, values):
                         status = 'UNKNOWN (UniFi bridge offline)' if not self.publisher_alive(
                             "/unifi/protect/%s/availability" % mac, values) else \
                             'OFFLINE' if avail[0] == 'offline' else 'online'
@@ -681,6 +686,17 @@ class MqttState:
         if self.client is not None:
             for topic in stale:
                 self.client.publish(topic, b"", retain=True)  # empty retained message deletes it
+
+    def not_this_console(self, topic: str, values: dict) -> bool:
+        """/unifi/protect/<mac>/availability "offline" for a device this Protect console
+        doesn't run: one another console adopted, or one it has never reported online
+        (e.g. a sensor on a separate NVR). It isn't missing; the other console watches it."""
+        parts = topic.split("/")
+        if not self.unifi or len(parts) != 5 or parts[1:3] != ["unifi", "protect"] or parts[4] != "availability":
+            return False
+        value = values.get(topic)
+        mac = parts[3]
+        return bool(value) and value[0] == "offline" and (mac in self.unifi.elsewhere or mac not in self.unifi.ours)
 
     def publisher_alive(self, topic: str, values: dict) -> bool:
         """For retained state topics like /unifi/protect/<mac>/availability, the
@@ -772,6 +788,12 @@ class UnifiTracker:
         # so learn MAC -> id whenever a camera record includes its MAC.
         self.camera_macs = {norm_mac(k): v for k, v in (ucfg.get("camera_macs") or {}).items()}
         self.mac_ids = st.get("mac_ids", {})          # MAC -> device id
+        # Which /unifi/protect/<mac>/availability topics are this console's to watch.
+        # The bridge also holds "offline" for devices another console runs (a separate
+        # NVR): cameras this console sees but another adopted (telemetry says so), and
+        # devices it never sees at all (e.g. SuperLink sensors on the NVR).
+        self.elsewhere = st.get("elsewhere", {})   # MAC -> last seen adopted by another console
+        self.ours = st.get("ours", {})             # MAC -> last reported online by this console
         for mac, dev in self.mac_ids.items():
             if mac in self.camera_macs:
                 self.names[dev] = self.camera_macs[mac]
@@ -783,7 +805,7 @@ class UnifiTracker:
         return {k: getattr(self, k) for k in ("wan", "wan_active", "raid_sync", "storage",
                                               "low_batt", "alarms", "names", "detections", "wan_history",
                                               "daily_counts",
-                                              "mac_ids")}
+                                              "mac_ids", "elsewhere", "ours")}
 
     def wan_states(self) -> Dict[str, Tuple[str, str]]:
         """{console/port: (WAN label, state)} with state online/offline/disabled."""
@@ -804,6 +826,13 @@ class UnifiTracker:
                     state = "online"
                 out["%s/%s" % (console, pid)] = (p["type"], state)
         return out
+
+    def availability(self, topic: str, payload: str, when: dt.datetime) -> None:
+        """Remember devices the bridge has reported online: those are this console's."""
+        parts = topic.split("/")
+        if len(parts) == 5 and parts[1:3] == ["unifi", "protect"] and parts[4] == "availability" \
+                and payload == "online":
+            self.ours[parts[3]] = when.isoformat(timespec="seconds")
 
     def handle(self, topic: str, payload: str, now: dt.datetime) -> List[dict]:
         """Update state; return real-time events (detections, WAN changes, alarms)."""
@@ -828,6 +857,15 @@ class UnifiTracker:
                 if mac in self.camera_macs and dev_id not in self.pinned:
                     self.names[dev_id] = self.camera_macs[mac]
                     log.info("UniFi: learned camera %s = %s (MAC %s)", dev_id, self.camera_macs[mac], mac)
+        if body.get("mac") and "isAdoptedByOther" in body:
+            mac = norm_mac(body["mac"])
+            if body["isAdoptedByOther"]:
+                if mac not in self.elsewhere:
+                    log.info("UniFi: %s %s is adopted by another Protect console; not counted as offline here",
+                             body.get("marketName") or model or "device", mac)
+                self.elsewhere[mac] = now.isoformat(timespec="seconds")
+            elif self.elsewhere.pop(mac, None):
+                log.info("UniFi: %s is adopted by this console now", mac)
 
         if model == "nvr":
             ports = body.get("portStatus")

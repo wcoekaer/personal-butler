@@ -69,6 +69,7 @@ def readings(j, now: dt.datetime) -> Dict[str, list]:
             topics = [t for t in topics if not any(s in t for s in spec["exclude"])]
         label = spec.get("label", spec["topic"])
         if "count_value" in spec:
+            topics = [t for t in topics if not m.not_this_console(t, values)]
             n = sum(1 for t in topics if values[t][0] == str(spec["count_value"]))
             out.setdefault(label, []).append((label, n, "%d of %d" % (n, len(topics))))
             continue
@@ -286,7 +287,8 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
                 values = dict(j.MQTT.values)
                 for mac, name in sorted(u.camera_macs.items(), key=lambda kv: kv[1]):
                     t = "/unifi/protect/%s/availability" % mac
-                    if t in values and values[t][0] == "offline" and j.MQTT.publisher_alive(t, values):
+                    if (t in values and values[t][0] == "offline" and j.MQTT.publisher_alive(t, values)
+                            and not j.MQTT.not_this_console(t, values)):
                         out.setdefault("cameras_offline", []).append(name)
                 raid = [{"progress": round(rs["progress"] * 100), "eta_h": round((rs.get("eta_ms") or 0) / 3.6e6)}
                         for rs in u.raid_sync.values()

@@ -135,7 +135,8 @@ mqtt:
     - {topic: teslaapi/vehicle_data_mycar, field: error, label: Vehicle status, max_age_minutes: 1440}
     # A stock price published on your broker (live price)
     - {topic: /stock/acme, field: price, label: ACME share price, unit: USD, decimals: 2, max_age_minutes: 60}
-    # UniFi Protect device availability
+    # UniFi Protect device availability. Only this console's devices count: ones another
+    # console adopted, or never reported online here (e.g. sensors on a separate NVR), are left out
     - {topic: /unifi/protect/+/availability, count_value: offline, stateful: true, label: UniFi Protect devices offline, max_age_minutes: 1440}
     # Local weather station (WeatherFlow Tempest, published hourly, metric -> US units)
     - {topic: http_weatherflow, field: fields.obs_0_air_temperature, scale: 1.8, offset: 32, decimals: 0, label: Home weather station temperature, unit: F, max_age_minutes: 90}
@@ -708,6 +709,7 @@ alerts:
   - name: rain-soon
     kind: rain_soon
     cooldown_minutes: 60
+    hours: {from: "07:00", to: "21:00"}   # never spoken overnight (21:00-07:00)
     messages:
       - "A quick weather note: rain is expected to start {when}."
       - "You may want to bring anything in from outside, sir. Rain is due {when}."

@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
+import feeds
 import jarvis
 import outside
 
@@ -126,6 +127,7 @@ class LaunchTests(unittest.TestCase):
 class MailWatchTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.state_dir, feeds.STATE_DIR = feeds.STATE_DIR, Path(self.tmp.name)    # not the real saved state
         outside.MailWatch.CONTEXT = Path(self.tmp.name) / "context.json"
         outside.MailWatch.WATCH = Path(self.tmp.name) / "mail-watch.json"
         cfg = {"rules": [
@@ -136,6 +138,7 @@ class MailWatchTests(unittest.TestCase):
         self.f.listeners.append(self.f.events.append)
 
     def tearDown(self):
+        feeds.STATE_DIR = self.state_dir
         self.tmp.cleanup()
 
     def snap(self, msgs):

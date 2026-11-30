@@ -212,7 +212,7 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
         # outside.py feeds: satellite heat, geomagnetic storm, airport programs, visible launches
         out["notices"] = []
         for name in ("tsunami", "breaking_news", "gdacs", "world_quakes", "cloud_status",
-                     "satellite_fires", "space_weather", "airports", "launches"):
+                     "satellite_fires", "space_weather", "airports", "launches", "mail_watch"):   # mail: firing OCI alarms
             f = feeds.get(name)
             if f is not None and hasattr(f, "hud_items"):
                 out["notices"].extend(f.hud_items(now))

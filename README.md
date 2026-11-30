@@ -150,7 +150,7 @@ Prompt placeholders: `{assistant_name} {date} {time} {weekday} {part_of_day} {lo
 | **RF scanner box** | `scanner` | An Oracle-RF-Server scanner's own broker: `rid/drones` (Bluetooth/Wi-Fi Remote ID), `/scanner/wifi` (incl. OpenDroneID beacons), `/scanner/rf` (HackRF sweep), `drone_scan` (900 MHz). Remote ID within `max_miles` is announced and added to the radar/briefings; RF-only and Wi-Fi-signature verdicts are HUD-only. One flight is announced once across this and the airspace sensor. Your own drone (`airspace.ignore_serials`) is never shown; while it flies, RF/Wi-Fi verdicts are attributed to it. |
 | **511.org traffic** | `traffic` | Accidents and full road closures in one county (incidents API + WZDx work zones). **Limit 60 requests/hour per token**: Jarvis polls about 15/h, caps at 40/h (persisted), honours `RateLimit-Remaining`/429. Per the 511 Data Disseminator Agreement §5.b, spoken output says *"Data provided by 511.org"*; no 511 marks in naming. Responses echo the token, so URLs and bodies are never logged. |
 | **National Weather Service** | `feeds.weather_alerts` | `api.weather.gov/alerts/active?point=lat,lon`, public. Moderate+ alerts are announced; minor ones appear in briefings. The same feed carries official **non-weather emergency messages** relayed through the NWS (Evacuation Immediate, Civil Danger Warning, Shelter In Place …); the `emergency-message` rule speaks those as urgent, on every speaker, even in quiet mode. |
-| **USGS earthquakes** | `feeds.earthquakes` | real-time GeoJSON; `tiers` = (min magnitude, max miles) |
+| **USGS earthquakes** | `feeds.earthquakes` | real-time GeoJSON; `tiers` = (min magnitude, max miles). `urgent` rules, `{magnitude, miles}` from home or `{magnitude, region: California}` (USGS places it in the state: "…, CA" or "Northern California", not Baja California), make it `earthquake_urgent`; a quake whose magnitude USGS revises upward past an urgent rule is announced again as urgent |
 | **Wildfires** | `feeds.wildfires` | NIFC WFIGS current incidents (public ArcGIS, includes CAL FIRE incidents). CAL FIRE's own API blocks automated clients. |
 | **IQAir** | `feeds.outdoor_air` | free Community plan: 10,000 calls/month; polled every 30 min (~1,450/month); credited as IQAir when spoken |
 | **OpenWeather** | `feeds.rain_nowcast` | One Call minute-by-minute precipitation: "rain in about 20 minutes" (`lead_minutes`, `threshold_mm_per_hour`); ~144 calls/day |
@@ -159,7 +159,7 @@ Prompt placeholders: `{assistant_name} {date} {time} {weekday} {part_of_day} {lo
 | **NOAA SWPC** | `feeds.space_weather` | `services.swpc.noaa.gov` NOAA scales: a geomagnetic storm at `alert_level` (G3) or above is announced (Starlink/GPS may degrade; auroras mentioned from `aurora_level`), a forecast storm at that level once; G2+ in briefings. Public. |
 | **FAA NAS status** | `feeds.airports` | `nasstatus.faa.gov` airport status: ground stops and closures at `airports` are announced; ground delay programs and delays are in briefings and on the HUD. Public. |
 | **Launch Library 2** | `feeds.launches` | Upcoming launches from `location_ids` (11 = Vandenberg). A launch that should be visible (dark or twilight sky at home, by the sun's altitude) gets a heads-up `lead_minutes` ahead with the compass direction; twilight launches are flagged for the glowing plume. Free tier 15 requests/hour: polled every 2 h, every 10 min within 3 h of a launch. |
-| **Mail** (JarvisContext) | `feeds.mail_watch` | Messages from chosen senders only, in the inbox and Trash (`mailboxes`; alerts are often read and deleted quickly), last `days`. `rules` are tried in order: `sender` substring, optional `subject` regex, event `kind`, `urgent_words` that make it `<kind>_urgent`, `dedupe` (one announcement per cooldown for the rule), `subject_strip` (regex for list prefixes), `summary: false` (don't append the first sentences of the message). The summary skips agency boilerplate (Everbridge's "powered by" line, "SMC Alert:" / "ALERTSF:" lead-ins), ends a headline line on its own instead of running it into the next sentence, and skips a sentence or headline that only repeats the subject; a bare subject ("Flood Advisory", or just the system's name) is replaced by the message's opening sentence, and dates like "until 11/20" are spoken as "until November 20". A kind without an alert rule is listed in briefings only. E.g. county and city emergency alerts (Rave, Everbridge/AlertSF), police notices (alerts spoken, community messages in briefings), "UPS: Package Scheduled for Delivery Today" (with the delivery window). A message Jarvis first sees more than `announce_within_minutes` (60) after Mail received it, because Mail or the helper stalled, is listed in briefings but not announced, unless it is urgent. Needs Mail running; add a watchdog source `health: mail_watch` to hear when it stops working. |
+| **Mail** (JarvisContext) | `feeds.mail_watch` | Messages from chosen senders only, in the inbox and Trash (`mailboxes`; alerts are often read and deleted quickly), last `days`. `rules` are tried in order: `sender` substring, optional `subject` regex, event `kind`, `urgent_words` that make it `<kind>_urgent`, `dedupe` (one announcement per cooldown for the rule), `subject_strip` (regex for list prefixes), `summary: false` (don't append the first sentences of the message). The summary skips agency boilerplate (Everbridge's "powered by" line, "SMC Alert:" / "ALERTSF:" lead-ins), ends a headline line on its own instead of running it into the next sentence, and skips a sentence or headline that only repeats the subject; a bare subject ("Flood Advisory", or just the system's name) is replaced by the message's opening sentence, and dates like "until 11/20" are spoken as "until November 20". A kind without an alert rule is listed in briefings only. E.g. county and city emergency alerts (Rave, Everbridge/AlertSF), police notices (alerts spoken, community messages in briefings), "UPS: Package Scheduled for Delivery Today" (with the delivery window). A message Jarvis first sees more than `announce_within_minutes` (60) after Mail received it, because Mail or the helper stalled, is listed in briefings but not announced, unless it is urgent. A rule with `format: oci` reads Oracle Cloud alarm, event and announcement emails instead (see [Oracle Cloud alerts](#oracle-cloud-alerts)). Needs Mail running; add a watchdog source `health: mail_watch` to hear when it stops working. |
 | **GDACS** (UN / EC) | `feeds.gdacs` | Global disaster alerts (cyclones, floods, volcanoes, droughts, wildfires, tsunamis) rated Green/Orange/Red. Events at `levels` (Red) are announced, once per level; current Orange/Red ones are in briefings and on the HUD. Public RSS. |
 | **USGS significant earthquakes** | `feeds.world_quakes` | Worldwide, with the PAGER impact rating: orange (significant casualties/damage likely) and red are announced, with a tsunami flag; M6+ of the last 24 h in briefings. Public. |
 | **NOAA tsunami warning centers** | `feeds.tsunami` | NTWC (US/Canada coasts) and PTWC (Pacific) bulletins: warnings, advisories and watches are announced; one naming `local_words` (California) is urgent on every speaker. Public. |
@@ -237,6 +237,54 @@ there; such a host shows `?` until it has room again. Instances without a public
 and hosts that never answered, are listed in the mail under "Not checked" and left off the display.
 Run it by hand with `./jarvis hosts` (add `--email` to mail the report).
 
+### Oracle Cloud alerts
+
+When a machine or database in Oracle Cloud (OCI) fails, OCI emails it and Jarvis reads the email through mail
+watch. `helpers/oci_alerts_setup.py` sets OCI up, in every tenancy you name and in every region that has
+machines or Autonomous Databases (plus each home region, for announcements):
+
+```sh
+python3 helpers/oci_alerts_setup.py --email you@example.com --profiles tenancy-a tenancy-b --dry-run
+```
+
+| Made in OCI | What it catches |
+|---|---|
+| topic `jarvis-alerts`, email to `--email` | where everything below is sent; confirm each subscription from OCI's email |
+| alarm `jarvis: machine unhealthy` | `instance_status` above 0 for 5 minutes (the instance or its host has a problem) |
+| alarm `jarvis: machine not reporting` | no CPU metric from the compute agent for 10 minutes (crashed, hung or stopped) |
+| alarm `jarvis: database unavailable` | `DatabaseAvailability` below 1 for 5 minutes (a stopped database sends nothing, so planned stops don't fire) |
+| alarm `jarvis: database storage nearly full` | `StorageUtilization` above 90% for 15 minutes |
+| event rule `jarvis-alerts` | machine terminated, stopped, started or restarted, planned maintenance; database critical and warning events, stopped, deleted or restarted |
+| announcement subscription `jarvis-alerts` | OCI announcements: action required, emergency maintenance and changes, service incidents |
+
+Alarms cover the whole tenancy (root compartment and below) with one notification per resource, as
+`PRETTY_JSON`. Their body starts with the resource name ("web-1: machine unhealthy (...)"); OCI does not allow
+the name in the title. The script finds everything by name, so it can be run again, for instance after
+adding machines in a new region. Add a mail watch rule with `format: oci`:
+
+```yaml
+    excerpt_chars: 4000          # the JSON fields can sit past the default 1500 characters
+    rules:
+      - {name: Oracle Cloud, sender: oci.oraclecloud.com, kind: oci, format: oci}
+```
+
+`oci_alerts.py` turns each message into a sentence ("the machine web-1 is unhealthy", "That is in the
+tenancy-a tenancy, in Ashburn."):
+
+| Kind | Sent for |
+|---|---|
+| `oci_alert_urgent` | a critical alarm firing (machine unhealthy or not reporting, database unavailable), a critical database event |
+| `oci_alert` | warning alarms (storage), a terminated machine, planned maintenance, database warnings, announcements |
+| `oci_resolved` | an alarm clearing ("the machine web-1 is healthy again") |
+| briefing only | a machine stopped, started or restarted, a database stopped, deleted or restarted, any other OCI mail |
+
+Only Notifications mail counts (sender `@notification.<region>.oci.oraclecloud.com`); Oracle's account and
+advisor emails and subscription confirmations are ignored. A firing alarm is shown on the display (with the
+other notices) and stays in briefings until its all-clear arrives. An OCI message Jarvis first sees more than
+`announce_within_minutes` after Mail received it (Mail was closed, Jarvis was restarted) is not announced,
+even a critical one; it is still shown and listed. An alarm that fired and cleared within one batch is
+listed only.
+
 ## 6. Real-time alerts
 
 Each rule in `alerts` matches an event `kind`, picks one of its `messages` at random and
@@ -274,13 +322,14 @@ cut into a briefing: playback is serialized. Every spoken alert is logged to
 | `airport_ground_stop`, `airport_closure` | FAA | `{airport} {code} {until} {reason} {reason_text}` |
 | `rocket_launch` | Launch Library 2 | `{rocket} {mission} {site} {time} {minutes} {direction} {show}` |
 | `<kind>`, `<kind>_urgent` (e.g. `county_alert`, `police_notice`, `package_today`) | mail watch | `{subject} {detail} {window} {source}` |
+| `oci_alert_urgent`, `oci_alert`, `oci_resolved` | mail watch, `format: oci` | `{subject} {detail} {where} {source}` |
 | `world_disaster` | GDACS | `{level} {what} {where} {severity} {population}` |
 | `world_quake` | USGS | `{magnitude} {place} {level} {impact} {tsunami}` |
 | `tsunami_alert`, `tsunami_local` | NOAA | `{category} {where} {center}` |
 | `breaking_news` | news triage | `{summary} {sources} {score}` |
 | `travel_advisory` | State Department | `{country} {level} {text}` |
 | `cloud_outage` | cloud status pages | `{provider} {title}` |
-| `earthquake` | USGS | `{magnitude} {distance} {direction} {place}` |
+| `earthquake`, `earthquake_urgent` | USGS | `{magnitude} {distance} {direction} {place}` |
 | `wildfire` | NIFC | `{fire} {distance} {direction} {acres} {county}` |
 | `air_quality` | IQAir | `{aqi} {band} {pollutant}` |
 | `flight_restriction` | airspace server | `{restriction} {where} {until}` |
@@ -687,6 +736,9 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
 - **Server check** (`infrastructure`): the script in `infra.py` (`REMOTE`) is all that runs on a host, and
   it only reads. Host names and their patch state are in the status the display gets, so they also reach
   the remote page (encrypted) and the morning mail.
+- **Oracle Cloud alerts:** `helpers/oci_alerts_setup.py` only creates topics, alarms, event rules and
+  announcement subscriptions; it reads nothing from machines or databases. The alert address you give it is
+  stored in OCI (the email subscriptions). Names of firing resources reach the display and its remote page.
 - **API keys:** they never appear in logs; services whose responses echo keys are never
   logged.
 - **Pairing state:** briefing text, alert history and the HomeKit pairing state stay

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import feeds
+import oci_alerts
 from feeds import Feed, USER_AGENT, bearing_word, miles_between, parse_time
 
 UTC = dt.timezone.utc
@@ -546,9 +547,13 @@ class MailWatch(OptIn):
             out = out[:240].rsplit(" ", 1)[0].rstrip(",;:") + "…"
         return out
 
-    def event_for(self, rule: dict, msg: dict) -> dict:
+    def event_for(self, rule: dict, msg: dict) -> Optional[dict]:
+        """The event to announce for a matched message; None if the message is not an alert."""
         subject = " ".join(str(msg.get("subject", "")).split())
         raw = str(msg.get("excerpt", ""))                   # line breaks kept: they mark headlines
+        if rule.get("format") == "oci":                    # Oracle Cloud alarm / event / announcement emails
+            n = oci_alerts.parse(subject, raw, sender=str(msg.get("sender", "")))
+            return dict(n, source=rule.get("name", ""), window="") if n else None
         excerpt = " ".join(raw.split())
         kind = rule.get("kind", "mail_notice")
         words = rule.get("urgent_words") or []
@@ -579,6 +584,7 @@ class MailWatch(OptIn):
             raise RuntimeError("context snapshot has no mail_watch (Mail closed, or helper not updated)")
         seen = self.state.setdefault("seen", {})
         late = 60 * float(self.cfg.get("announce_within_minutes", 60))
+        new = []
         for msg in snap.get("mail_watch") or []:
             mid = str(msg.get("id") or "")
             if not mid or mid in seen:
@@ -590,8 +596,25 @@ class MailWatch(OptIn):
             if not rule:
                 continue
             ev = self.event_for(rule, msg)
+            if ev is None:                       # not an alert (an OCI subscription confirmation): not listed
+                seen[mid] = {"at": time.time(), "source": None}
+                continue
+            new.append((mid, msg, rule, ev))
+        # an alarm that fired and cleared within this batch (Mail paused, Jarvis restarted): briefing only
+        fired = [ev.get("firing") for _, _, _, ev in new if ev.get("firing")]
+        cleared = [ev.get("cleared") for _, _, _, ev in new if ev.get("cleared")]
+        # firing alarms, in the order Mail received the messages (it lists the newest first)
+        for _, msg, rule, ev in sorted(new, key=lambda n: str(n[1].get("received") or "")):
+            if rule.get("format") == "oci":
+                self.track(ev)
+        for mid, msg, rule, ev in new:
+            if rule.get("format") == "oci":
+                seen[mid]["subject"] = ev["subject"] + (" (%s)" % ev["where"] if ev.get("where") else "")
+                if ev.get("quiet") or ev.get("firing") in cleared or ev.get("cleared") in fired:
+                    continue                     # routine (a machine stopped or started), or already over
             age = self.age(msg)
-            if age is not None and age > late and not ev["kind"].endswith("_urgent"):
+            # late: briefing only, unless urgent; an OCI alarm is shown and listed while it fires, so not even then
+            if age is not None and age > late and (rule.get("format") == "oci" or not ev["kind"].endswith("_urgent")):
                 if self.primed:      # old news by now: the briefing lists it (lines), nothing is announced
                     feeds.log.info("mail_watch: %s message received %s seen %d minutes later; briefing only",
                                    rule.get("name", ""), msg.get("received"), age // 60)
@@ -609,13 +632,33 @@ class MailWatch(OptIn):
             return None
         return (time.time() if now is None else now) - received.timestamp()
 
+    def track(self, ev: dict) -> None:
+        """Oracle Cloud alarms that are firing, until their all-clear arrives (HUD and briefings)."""
+        firing = self.state.setdefault("oci_firing", {})
+        if ev.get("firing"):
+            firing[ev["firing"]] = {"subject": ev["subject"], "where": ev.get("where", ""), "at": time.time(),
+                                    "level": "crit" if ev["kind"].endswith("_urgent") else "warn"}
+        if ev.get("cleared"):
+            firing.pop(ev["cleared"], None)
+
+    def firing(self) -> List[str]:
+        return ["%s (%s)" % (a["subject"], a["where"]) if a.get("where") else a["subject"]
+                for a in self.state.get("oci_firing", {}).values()]
+
     def lines(self, now):
         out = []
         cut = time.time() - 24 * 3600
         for v in self.state.get("seen", {}).values():
             if v.get("source") and v["at"] >= cut:
                 out.append("- %s email: %s" % (v["source"], self.clean_subject(v["subject"])))
-        return out[-8:]
+        out = out[-8:]
+        listed = "\n".join(out)
+        out += ["- Oracle Cloud alarm still firing: %s" % a for a in self.firing() if a not in listed]
+        return out
+
+    def hud_items(self, now):
+        return [{"label": "Oracle Cloud", "value": text, "level": a["level"]}
+                for text, a in zip(self.firing(), self.state.get("oci_firing", {}).values())]
 
 
 feeds.FEEDS.update({"satellite_fires": SatelliteFires, "space_weather": SpaceWeather,

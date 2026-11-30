@@ -307,6 +307,8 @@ feeds:
   #   rules:
   #     - {name: County alerts, sender: alerts@example.gov, kind: county_alert, urgent_words: [evacuat, "shelter[ -]in[ -]place"]}
   #     - {name: UPS, sender: mcinfo@ups.com, subject: "Scheduled for Delivery Today", kind: package_today, dedupe: true}
+  #     - {name: Oracle Cloud, sender: oci.oraclecloud.com, kind: oci, format: oci}   # OCI alerts (helpers/oci_alerts_setup.py)
+  #   excerpt_chars: 4000        # with the Oracle Cloud rule: its JSON fields can sit past the default 1500 characters
   gdacs:                       # UN/EC GDACS global disasters (cyclones, floods, volcanoes ...)
     poll_seconds: 900
     levels: [red]              # announced; orange and red ones are listed in briefings and on the HUD
@@ -337,8 +339,11 @@ feeds:
     threshold_mm_per_hour: 0.1
     repeat_minutes: 120        # don't announce again within this time
   earthquakes:                 # USGS real-time feed; announce if mag >= M within N miles
-    poll_seconds: 120
+    poll_seconds: 60
     tiers: [[3.0, 50], [4.5, 150], [6.0, 500]]
+    urgent:                    # earthquake_urgent (an alert rule with urgent: true speaks day and night)
+      - {magnitude: 4.0, miles: 75}            # near home (the Bay Area, for a home there)
+      - {magnitude: 5.0, region: California}   # anywhere USGS places it in the state
   wildfires:                   # NIFC WFIGS current incidents (includes CAL FIRE)
     poll_seconds: 900
     watch_miles: 60            # listed in briefings
@@ -575,6 +580,24 @@ alerts:
     cooldown_minutes: 0
     messages:
       - "Something to look out for, sir: a {rocket} launches from {site} at {time}, in about {minutes} minutes. It should be visible low in the {direction}.{show}"
+  - name: oci-alert-urgent                 # Oracle Cloud (mail watch, format: oci): a machine or database down
+    kind: oci_alert_urgent
+    cooldown_minutes: 0
+    hours: {from: "07:00", to: "23:00"}     # at night it waits for the morning briefing (listed while it fires)
+    messages:
+      - "Pardon the interruption, sir: Oracle Cloud reports that {subject}. {detail}"
+  - name: oci-alert                        # warnings, terminations, planned maintenance, announcements
+    kind: oci_alert
+    cooldown_minutes: 0
+    hours: {from: "08:00", to: "21:00"}
+    messages:
+      - "A note from Oracle Cloud, sir: {subject}. {detail}"
+  - name: oci-resolved
+    kind: oci_resolved
+    cooldown_minutes: 0
+    hours: {from: "07:00", to: "23:00"}
+    messages:
+      - "Good news from Oracle Cloud, sir: {subject}."
   - name: county-alert-urgent
     kind: county_alert_urgent
     urgent: true
@@ -645,6 +668,13 @@ alerts:
     cooldown_minutes: 0
     messages:
       - "Pardon the interruption. The National Weather Service has issued a {event} for this area, in effect until {until}."
+  - name: earthquake-urgent
+    kind: earthquake_urgent
+    urgent: true                             # also in Quiet mode
+    cooldown_minutes: 0
+    homepods: [Kitchen]                      # <-- all your speakers
+    messages:
+      - "Attention, sir: an earthquake of magnitude {magnitude} has just struck {distance} {direction} of here, {place}."
   - name: earthquake
     kind: earthquake
     cooldown_minutes: 0

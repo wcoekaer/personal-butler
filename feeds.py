@@ -195,7 +195,11 @@ def spoken_place(place: str) -> str:
 
 
 class Earthquakes(Feed):
-    """USGS real-time feed; announce quakes by magnitude/distance tiers."""
+    """USGS real-time feed; announce quakes by magnitude/distance tiers.
+
+    `urgent` rules make a quake `earthquake_urgent` (an alert rule that speaks day and night):
+    {magnitude, miles} within that distance of home, or {magnitude, region: California} anywhere
+    USGS places it in that state ("..., CA", "Northern California"; not Baja California)."""
 
     name = "earthquakes"
 
@@ -203,9 +207,27 @@ class Earthquakes(Feed):
         super().__init__(cfg, home)
         # (min magnitude, max miles): small and close, or big and far
         self.tiers = [tuple(t) for t in cfg.get("tiers", [[3.0, 50], [4.5, 150], [6.0, 500]])]
+        self.urgent_rules = list(cfg.get("urgent") or [])
 
     def notable(self, mag: float, miles: float) -> bool:
         return any(mag >= m and miles <= d for m, d in self.tiers)
+
+    @staticmethod
+    def in_region(place: str, region: str) -> bool:
+        place = place or ""
+        if region.lower() in ("california", "ca"):
+            return bool(re.search(r",\s*CA$|\bCalifornia\b", place)) and not re.search(r"Baja California", place, re.I)
+        return region.lower() in place.lower()
+
+    def urgent(self, mag: float, miles: float, place: str) -> bool:
+        for r in self.urgent_rules:
+            if mag < float(r.get("magnitude", 99)):
+                continue
+            if "miles" in r and miles <= float(r["miles"]):
+                return True
+            if r.get("region") and self.in_region(place, r["region"]):
+                return True
+        return False
 
     async def poll(self, session) -> None:
         feed = "all_hour" if self.primed else "all_day"
@@ -216,16 +238,20 @@ class Earthquakes(Feed):
             if p.get("type") != "earthquake" or p.get("mag") is None or len(g) < 2:
                 continue
             miles = self.distance(g[1], g[0])
-            if not self.notable(float(p["mag"]), miles):
+            mag = float(p["mag"])
+            urgent = self.urgent(mag, miles, p.get("place", ""))
+            if not urgent and not self.notable(mag, miles):
                 continue
             qid = f.get("id")
-            if qid in seen:
+            # already announced; again only if a revised magnitude now makes it urgent
+            if qid in seen and (seen[qid].get("urgent") or not urgent):
                 continue
-            q = {"mag": round(float(p["mag"]), 1), "place": spoken_place(p.get("place", "")), "miles": round(miles),
-                 "dir": self.direction(g[1], g[0]), "time": p.get("time"), "felt": p.get("felt")}
+            q = {"mag": round(mag, 1), "place": spoken_place(p.get("place", "")), "miles": round(miles),
+                 "dir": self.direction(g[1], g[0]), "time": p.get("time"), "felt": p.get("felt"), "urgent": urgent}
             seen[qid] = q
-            self.emit({"kind": "earthquake", "magnitude": "%.1f" % q["mag"], "distance": "%d miles" % q["miles"],
-                       "direction": q["dir"], "place": q["place"], "miles": miles, "mag": q["mag"]})
+            self.emit({"kind": "earthquake_urgent" if urgent else "earthquake", "magnitude": "%.1f" % q["mag"],
+                       "distance": "%d miles" % q["miles"], "direction": q["dir"], "place": q["place"],
+                       "miles": miles, "mag": q["mag"], "device": qid})
         cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=8)).timestamp() * 1000
         self.state["seen"] = {k: v for k, v in seen.items() if (v.get("time") or 0) >= cutoff}
 

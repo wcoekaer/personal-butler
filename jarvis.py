@@ -40,6 +40,7 @@ import yaml
 import feeds as feedmod
 import outside  # noqa: F401 -- registers the extra outside-world feeds
 import world  # noqa: F401 -- registers the world/national feeds
+import protect_nvr  # noqa: F401 -- registers the separate-NVR Protect feed
 import scanner as scannermod
 import vehicles as vehmod
 import watchdog as watchmod
@@ -468,6 +469,12 @@ class MqttState:
         elif retained:
             observed = 0  # retained payloads without source time have unknown age
         return data, observed, reachable
+
+    def inject(self, topic: str, payload: str) -> None:
+        """A reading from another source (e.g. the NVR feed), handled exactly like a live
+        MQTT message: stored, range-checked, condition rules, events."""
+        import types
+        self._on_message(None, None, types.SimpleNamespace(topic=topic, payload=payload.encode(), retain=False))
 
     def _on_message(self, client, userdata, msg):
         if len(msg.payload) > int(self.cfg.get("max_payload_bytes", 65536)):
@@ -1343,6 +1350,8 @@ def render_prompt(template: str, now: dt.datetime, cfg: dict, facts=None) -> str
         home = (home + "\n" if home else "") + "\n".join(WATCHDOG.down_lines())
     if VEHICLES and VEHICLES.lines():
         home = (home + "\n" if home else "") + "\n".join(VEHICLES.lines())
+    if "protect_nvr" in FEEDS:
+        home = (home + "\n" if home else "") + "\n".join(FEEDS["protect_nvr"].lines(now))
     overnight, energy = "", ""
     if MQTT and MQTT.unifi:
         ov = cfg.get("overnight") or {}
@@ -2852,6 +2861,8 @@ async def scheduler(cfg: dict) -> None:
         task.add_done_callback(lambda t: t.cancelled() or t.exception() and
                                log.error("feed stopped: %r", t.exception()))
     log.info("feeds: %s", ", ".join(FEEDS) or "none")
+    if "protect_nvr" in FEEDS and MQTT:
+        FEEDS["protect_nvr"].sink = MQTT.inject   # NVR sensor readings act like the bridge's MQTT topics
     news = FEEDS.get("breaking_news")
     if news is not None:                       # headline triage uses the briefing LLM, without web search
         triage_llm = dict(cfg.get("llm") or {}, web_search=False)

@@ -101,6 +101,7 @@ a file. `.env.example` lists them all.
 | `OPENWEATHER_API_KEY` | OpenWeather One Call minute-by-minute rain (`feeds.rain_nowcast`) |
 | `ECOFLOW_ACCESS_KEY`, `ECOFLOW_SECRET_KEY` | EcoFlow Developer API (`feeds.ecoflow`) |
 | `FIRMS_MAP_KEY` | NASA FIRMS satellite fire detections (`feeds.satellite_fires`; free key by email) |
+| `PROTECT_NVR_API_KEY` | UniFi Protect Integration API key of a separate NVR (`feeds.protect_nvr`; the NVR's UniFi OS: Settings > Control Plane > Integrations) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | emailing the briefing audio (`email_reports`; e.g. an iCloud app-specific password) |
 | `CLICKSEND_USERNAME`, `CLICKSEND_API_KEY` | texting alerts by SMS (`sms`; ClickSend Dashboard > Developers > API credentials) |
 | `JARVIS_TEAM_ID`, `JARVIS_BUNDLE_PREFIX` | code signing for the JarvisHome bridge |
@@ -153,6 +154,7 @@ Prompt placeholders: `{assistant_name} {date} {time} {weekday} {part_of_day} {lo
 | **USGS earthquakes** | `feeds.earthquakes` | real-time GeoJSON; `tiers` = (min magnitude, max miles). `urgent` rules, `{magnitude, miles}` from home or `{magnitude, region: California}` (USGS places it in the state: "…, CA" or "Northern California", not Baja California), make it `earthquake_urgent`; a quake whose magnitude USGS revises upward past an urgent rule is announced again as urgent |
 | **Wildfires** | `feeds.wildfires` | NIFC WFIGS current incidents (public ArcGIS, includes CAL FIRE incidents). CAL FIRE's own API blocks automated clients. |
 | **IQAir** | `feeds.outdoor_air` | free Community plan: 10,000 calls/month; polled every 30 min (~1,450/month); credited as IQAir when spoken |
+| **UniFi Protect NVR** (separate console) | `feeds.protect_nvr` | The NVR's own Integration API (`PROTECT_NVR_API_KEY`, GET only, every minute): its cameras, sensors and lights. One disconnected for `offline_minutes` is announced (daytime rules) and listed in briefings and on the HUD with low sensor batteries. Sensor temperature/humidity are handed to the MQTT state as `/unifi/protect/<MAC>/temperature` and `/humidity`, so `mqtt.topics` specs and their alert ranges work for sensors on the NVR (`readings: false` turns that off) |
 | **OpenWeather** | `feeds.rain_nowcast` | One Call minute-by-minute precipitation: "rain in about 20 minutes" (`lead_minutes`, `threshold_mm_per_hour`); ~144 calls/day. The `rain-soon` rule speaks 07:00–21:00 only; overnight rain stays in the briefing and on the HUD |
 | **EcoFlow power station** | `feeds.ecoflow` | EcoFlow Developer API (signed requests): charge, AC in/out, solar, extra batteries, fault codes. Announces AC input lost/restored, a new fault code (once per code; a code that drops in and out of the API doesn't re-alert), and charge crossing `thresholds`. `acknowledged_faults` (field: code) hides a checked, latched code. |
 | **NASA FIRMS** | `feeds.satellite_fires` | VIIRS (NOAA-20/21) and MODIS fire detections in a box around home; US data arrives within minutes of a satellite pass. New detections within `alert_miles` are announced, one per area per 12 h; within `watch_miles` they're in briefings and on the HUD. Free key: 5,000 requests/10 min. |
@@ -313,6 +315,7 @@ cut into a briefing: playback is serialized. Every spoken alert is logged to
 | `traffic_accident`, `road_closure` | 511.org | `{text} {distance} {severity}` |
 | `weather_alert` | NWS (incl. emergency messages) | `{event} {severity} {until} {headline} {details}` |
 | `rain_soon` | OpenWeather | `{when}` |
+| `nvr_device_offline`, `nvr_device_online` | separate Protect NVR (`feeds.protect_nvr`) | `{device} {model} {device_kind} {minutes} {nvr}` |
 | `internet_down`, `internet_up`, `internet_degraded` | ping data (section 5) | `{detail}` |
 | `tamper` | UniFi sensor | `{device}` |
 | `reading_alert` | `mqtt.topics` ranges | `{label} {value} {range}` |

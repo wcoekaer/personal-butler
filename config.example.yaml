@@ -334,6 +334,11 @@ feeds:
   cloud_status:                # major incidents only (AWS disruption, GCP high, Cloudflare major, Azure, OCI multi-region)
     poll_seconds: 600
     providers: [AWS, Azure, Google Cloud, Cloudflare, Oracle Cloud]
+  protect_nvr:                 # a separate UniFi Protect NVR, via its Integration API (PROTECT_NVR_API_KEY)
+    host: 192.168.1.20           # the NVR's address; its certificate is self-signed
+    poll_seconds: 60
+    offline_minutes: 5         # announce a camera/sensor/light disconnected this long
+    readings: true             # sensor temperature/humidity -> /unifi/protect/<MAC>/... for mqtt.topics specs
   rain_nowcast:                # OpenWeather One Call minute-by-minute rain (OPENWEATHER_API_KEY)
     poll_seconds: 600          # ~144 calls/day; keep the OpenWeather daily limit at 1,000
     lead_minutes: 30           # announce rain due within this many minutes
@@ -755,6 +760,19 @@ alerts:
     cooldown_minutes: 30
     messages:
       - "The {sensor} drone sensor is back online."
+  # Separate Protect NVR (see feeds.protect_nvr): daytime only, overnight it waits for the briefing
+  - name: nvr-device-offline
+    kind: nvr_device_offline
+    cooldown_minutes: 60
+    hours: {from: "07:00", to: "22:00"}
+    messages:
+      - "A note from the NVR, sir: {device} has been offline for {minutes} minutes."
+  - name: nvr-device-online
+    kind: nvr_device_online
+    cooldown_minutes: 0
+    hours: {from: "07:00", to: "22:00"}
+    messages:
+      - "{device} is back online on the NVR, sir."
   # RF scanner box (see scanner): decoded Remote ID near the house
   - name: scanner-drone
     kind: scanner_drone

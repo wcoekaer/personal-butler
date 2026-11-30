@@ -296,8 +296,18 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
                 if raid:
                     out["raid"] = raid[0]
         off = r.get("UniFi Protect devices offline")
-        if off:
-            out["devices_offline"] = off[0][2]
+        n, total = (off[0][1], int(off[0][2].rsplit(" ", 1)[-1])) if off else (0, 0)
+        nvr = (getattr(j, "FEEDS", {}) or {}).get("protect_nvr")
+        if nvr is not None and nvr.fresh(now):   # devices on the separate NVR, from its own API
+            down = nvr.offline()
+            n, total = n + len(down), total + len(nvr.state.get("devices") or {})
+            out["low_batteries"] += sorted(e["name"] for e in (nvr.state.get("devices") or {}).values()
+                                           if e.get("battery_low"))
+            cams = [e["name"] for e in down if e["kind"] == "camera"]
+            if cams:
+                out["cameras_offline"] = out.get("cameras_offline", []) + cams
+        if off or total:
+            out["devices_offline"] = "%d of %d" % (n, total)
         for name, _, f in r.get("HomeKit lock", []):
             out["locks"].append({"name": name.split(" / ")[0], "state": f})
         for name, _, f in r.get("HomeKit sensor", []):

@@ -14,9 +14,9 @@ background service and:
   with an LLM (with web search), converts it to speech and streams it to chosen HomePods:
   time and greeting, weather from your own station, news, calendar, traffic, energy, home
   and security status. It reports only what changed since the previous update, and it plays
-  an update only when it is worth hearing: 07:00 and 21:00 always, other hours only when the
-  draft brings something new and important (a second, short model call decides), and never
-  more than five hours without one.
+  an update only when it is worth hearing: 07:00 and 21:00 always, on weekdays a 13:05 report
+  just after the US market close (indices and your stock's close), and other hours only when
+  the draft brings something new and important (a second, short model call decides).
 - **Real-time alerts.** It also speaks when something happens: a person on a camera, the
   internet down, a smoke, CO or leak alarm, the home battery crossing 50% or 30%, a drone near
   the house, an accident or road closure, a weather warning, an earthquake, a wildfire, poor
@@ -119,8 +119,8 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `assistant_name` | what the assistant is called (default **Hearth**): its spoken persona, `{assistant_name}` in prompts, the HUD wordmark, the Siri switch default, the email subject |
 | `homepods`, `location`, `listener_name`, `name_probability` | where it plays, where you are, how often it uses your name |
 | `llm`, `tts`, `playback` | model, effort, web search; voice (`echo`, British butler instructions, speed 1.1); volume and prep time |
-| `prompt`, `segments`, `default_segment` | the briefing prompt and time-of-day extras (07:00 day ahead and overnight recap, midday markets, late-afternoon traffic, 21:00 energy and wind-down) |
-| `broadcasts` | schedules: `every_minutes`+`start`/`end` or `times`; `days`; per-broadcast `homepods`/`prompt`; `on_demand: true` for Siri-only; `only_if_issues: true` stays silent unless the script reports something (the model answers ALL CLEAR; a manual run speaks `all_clear` instead), used by the 22:00 check; `only_if_valuable: true` drafts the update, then plays it only if a short model call finds something important the house has not heard yet (criteria in `valuable_when`, or the built-in list: hazards, plan-changing weather, an appointment soon, a closure on the usual routes, events at the house, major news), except at the `speak_always` times and after `max_silence_hours` without a briefing; skipped drafts are logged and kept in the journal as `skipped`. The hourly briefing uses it (07:00 and 21:00 always, at most 5 hours of silence), and the 22:00 check uses it so standing faults already reported are not repeated every night |
+| `prompt`, `segments`, `default_segment` | the briefing prompt and time-of-day extras (07:00 day ahead and overnight recap, 13:05 market close, late-afternoon traffic, 21:00 energy and wind-down) |
+| `broadcasts` | schedules: `every_minutes`+`start`/`end` or `times`; `days`; per-broadcast `homepods`/`prompt`; `on_demand: true` for Siri-only; `only_if_issues: true` stays silent unless the script reports something (the model answers ALL CLEAR; a manual run speaks `all_clear` instead), used by the 22:00 check; `only_if_valuable: true` drafts the update, then plays it only if a short model call finds something important the house has not heard yet (criteria in `valuable_when`, or the built-in list: hazards, plan-changing weather, an appointment soon, a closure on the usual routes, events at the house, major news), except at the `speak_always` times and after `max_silence_hours` without a briefing; skipped drafts are logged and kept in the journal as `skipped`; a slot followed within `yield_minutes` (30) by a broadcast that always plays is not drafted at all. The hourly briefing uses it (07:00 and 21:00 always, 8-hour safety net; its 13:00 yields to the weekday `market` report at 13:05, whose 12:50-13:14 segment asks for closing figures), and the 22:00 check uses it so standing faults already reported are not repeated every night |
 | `mqtt.topics` | which MQTT values go into the briefing (`field` = dotted JSON path, `scale`/`offset`/`decimals`/`unit`, `include`/`exclude`/`only_values`, `count_value`, `max_age_minutes`) |
 | `mqtt.unifi`, `mqtt.energy`, `mqtt.internet` | UniFi Protect tracker, Powerpack daily totals and battery thresholds, ping-based internet monitor |
 | `mqtt.say_topic`, `mqtt.brief_topic` | let other systems make Jarvis speak or run a briefing (section 9) |

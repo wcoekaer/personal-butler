@@ -1846,6 +1846,22 @@ def optional_slot(b: dict, when: dt.datetime) -> Tuple[bool, str]:
     return True, ""
 
 
+def fixed_broadcast_soon(b: dict, when: dt.datetime, cfg: dict):
+    """(time, broadcast) of another broadcast that plays regardless within b's yield_minutes
+    (default 30) after this slot, e.g. the weekday market report at 13:05; else None."""
+    if not cfg.get("broadcasts"):
+        return None
+    window = when + dt.timedelta(minutes=float(b.get("yield_minutes", 30)))
+    for w, other in upcoming(cfg, when, horizon_days=1):
+        if w > window:
+            break
+        if other["name"] == b["name"] or other.get("only_if_issues") or (
+                other.get("only_if_valuable") and w.time() not in other.get("speak_always", [])):
+            continue                                  # may stay silent itself: no reason to yield
+        return w, other
+    return None
+
+
 def worth_speaking(b: dict, cfg: dict, text: str, when: dt.datetime) -> Tuple[bool, str]:
     """Ask the model whether a drafted optional update tells the household something
     important that they have not heard yet. Speaks when the answer can't be had."""
@@ -1871,10 +1887,17 @@ def prepare_broadcast(b: dict, cfg: dict, when: dt.datetime, workdir: Path,
     returns audio None and nothing is played; other runs speak b["all_clear"].
     With b["only_if_valuable"], a scheduled run outside speak_always (and within
     max_silence_hours of the last briefing) is played only when the model judges
-    that the script brings important news; otherwise it is recorded as skipped."""
+    that the script brings important news; otherwise it is recorded as skipped.
+    Such a run is not even drafted when a broadcast that always plays follows
+    within b["yield_minutes"] (30)."""
     optional, why = optional_slot(b, when) if allow_silence else (False, "")
     if why:
         log.info("[%s] %s: %s", b["name"], when.strftime("%H:%M"), why)
+    soon = fixed_broadcast_soon(b, when, cfg) if optional else None
+    if soon:                                          # not even drafted: that one covers it
+        log.info("[%s] %s skipped: the %s broadcast follows at %s", b["name"], when.strftime("%H:%M"),
+                 soon[1]["name"], soon[0].strftime("%H:%M"))
+        return "", None, None
     facts = briefing_facts(dt.datetime.now(), cfg, b['homepods']) if JOURNAL else None
     prompt = render_prompt(b["prompt"], when, cfg, facts)
     log.debug("[%s] prompt:\n%s", b["name"], prompt)

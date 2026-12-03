@@ -387,7 +387,7 @@ traffic:
 email_reports:
   enabled: false
   to: [you@example.com]
-  broadcasts: [hourly]        # which broadcasts to send
+  broadcasts: [hourly, market]   # which broadcasts to send
   format: m4a                 # m4a (~0.5 MB, AAC 64k mono) or wav (~6 MB)
 
 # Servers: a daily patch check over SSH (infra.py). For each host: package updates and security
@@ -1080,12 +1080,15 @@ segments:
       saw people and roughly when (group close times together), any drones
       detected (model, roughly when and where), any internet outages and
       alarms. If nothing happened, say it was a quiet night in one short phrase.
-  - from: "11:45"
+  - from: "12:50"
     to: "13:14"
     instructions: |
-      Midday: a one-sentence US stock market check (S&P 500, Nasdaq, and
-      the tracked stock's price with its percentage move today), plus any major
-      non-political breaking news.
+      Market close (US markets close at 1 PM Pacific): how they closed today:
+      the S&P 500, Nasdaq and Dow with their percentage moves, then the tracked
+      stock's closing price and percentage move; if it or the market moved about
+      2% or more, one line on why. Use closing figures from web search, not
+      intraday ones. On a weekend or market holiday, just say in a few words
+      that the markets were closed. Plus any major non-political breaking news.
   - from: "15:45"
     to: "17:44"
     instructions: |
@@ -1115,13 +1118,22 @@ broadcasts:
     start: "07:00"
     end: "21:00"
     homepods: [BasementHP, PrimaryHP, LivingHP]
-    # 07:00 and 21:00 always play. Every other hour is drafted as usual, then played only if it
-    # brings something important the house has not heard yet (a second, short model call
-    # decides; skipped drafts are logged and kept in the journal). After max_silence_hours
-    # without a briefing the next one plays regardless, so a quiet day still gets about four.
+    # 07:00 and 21:00 always play (and on weekdays the 13:05 market report below). Every other
+    # hour is drafted as usual, then played only if it brings something important the house has
+    # not heard yet (a second, short model call decides; skipped drafts are logged and kept in
+    # the journal). An hour with a report that always plays within 30 minutes after it
+    # (yield_minutes) is not drafted at all. After max_silence_hours without a briefing the next
+    # one plays regardless: a safety net, so a day gets at least three.
     speak_always: ["07:00", "21:00"]
     only_if_valuable: true
-    max_silence_hours: 5
+    max_silence_hours: 8
+
+  # Weekdays just after the US market close (1 PM Pacific): the 1 PM update, with how the
+  # market and the tracked stock closed (the 12:50-13:14 segment). Always plays.
+  - name: market
+    times: ["13:05"]
+    days: [mon, tue, wed, thu, fri]
+    homepods: [BasementHP, PrimaryHP, LivingHP]
 
   # Sunday evening: the week in review.
   - name: weekly

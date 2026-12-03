@@ -143,13 +143,59 @@ class NightCheck(OptionalSlots):
     test_manual_runs_and_other_broadcasts_are_never_judged = None
 
 
+class MarketClose(unittest.TestCase):
+    """Weekdays at 13:05 the market report always plays; the 13:00 hour yields to it."""
+
+    def setUp(self):
+        self.cfg = jarvis.load_config(ROOT / "config.example.yaml")
+        self.b = {x["name"]: x for x in self.cfg["broadcasts"]}
+        self.old = (jarvis.JOURNAL, jarvis.synthesize)
+        jarvis.JOURNAL = None
+        jarvis.synthesize = lambda text, cfg, workdir: Path("/tmp/x.wav")
+        self.drafts = []
+
+    def tearDown(self):
+        jarvis.JOURNAL, jarvis.synthesize = self.old
+
+    def run_slot(self, name, when, verdict='{"speak": false, "reason": "nothing new"}'):
+        def draft(*a, **k):
+            self.drafts.append(when)
+            return "Update."
+        with patch.object(jarvis, "generate_text", side_effect=draft), \
+             patch.object(jarvis, "ask_json", return_value=verdict), \
+             patch.object(jarvis, "heard_reports", return_value=[{"at": (when - dt.timedelta(hours=2)).timestamp(),
+                                                                  "text": "Earlier update."}]):
+            with tempfile.TemporaryDirectory() as tmp:
+                return jarvis.prepare_broadcast(self.b[name], self.cfg, when, Path(tmp), False, True)
+
+    def test_weekday_one_pm_goes_to_the_market_report(self):
+        thursday = dt.datetime(2026, 12, 3, 13, 0)
+        self.assertIsNone(self.run_slot("hourly", thursday)[1])
+        self.assertEqual(self.drafts, [])                                   # not even drafted
+        self.assertIsNotNone(self.run_slot("market", thursday.replace(minute=5), verdict=None)[1])
+        self.assertIn("Market close", jarvis.segment_instructions(thursday.replace(minute=5), self.cfg))
+
+    def test_weekend_one_pm_is_an_ordinary_hour(self):
+        saturday = dt.datetime(2026, 12, 5, 13, 0)
+        self.assertIsNone(jarvis.fixed_broadcast_soon(self.b["hourly"], saturday, self.cfg))
+        self.run_slot("hourly", saturday)
+        self.assertEqual(self.drafts, [saturday])                           # drafted and judged as usual
+
+    def test_only_reports_that_always_play_are_yielded_to(self):
+        night = dt.datetime(2026, 12, 3, 21, 45)                            # the 22:00 check may stay silent
+        self.assertIsNone(jarvis.fixed_broadcast_soon(self.b["hourly"], night, self.cfg))
+        sunday = dt.datetime(2026, 12, 6, 18, 0)                            # the weekly recap at 18:30 always plays
+        self.assertEqual(jarvis.fixed_broadcast_soon(self.b["hourly"], sunday, self.cfg)[1]["name"], "weekly")
+
+
 class Config(unittest.TestCase):
     def test_example_config(self):
         cfg = jarvis.load_config(ROOT / "config.example.yaml")
         b = {x["name"]: x for x in cfg["broadcasts"]}
         self.assertEqual(b["hourly"]["speak_always"], [dt.time(7), dt.time(21)])
         self.assertTrue(b["hourly"]["only_if_valuable"])
-        self.assertEqual(b["hourly"]["max_silence_hours"], 5.0)
+        self.assertEqual(b["hourly"]["max_silence_hours"], 8.0)
+        self.assertEqual((b["market"]["times"], b["market"]["days"]), ([dt.time(13, 5)], [0, 1, 2, 3, 4]))
         self.assertTrue(b["security"]["only_if_valuable"] and b["security"]["valuable_when"])
 
     def test_display_marks_slots_that_may_stay_silent(self):

@@ -8,7 +8,7 @@ AirPlay (RAOP) using pyatv. Runs headless under launchd.
 Usage:
     jarvis.py run                      # daemon: run the schedule forever
     jarvis.py devices                  # list AirPlay devices on the network
-    jarvis.py test <broadcast> [--no-play]   # run one broadcast right now
+    jarvis.py test <broadcast> [--no-play] [--as-scheduled]   # run one broadcast right now
     jarvis.py say "text" [--homepod NAME ...]  # speak arbitrary text
     jarvis.py next                     # show upcoming broadcasts
 """
@@ -138,6 +138,12 @@ def load_config(path: Path) -> dict:
         b["times"] = expand_times(b)
         days = b.get("days") or DAY_NAMES
         b["days"] = [DAY_NAMES.index(d.lower()[:3]) for d in days]
+        b["speak_always"] = [parse_hhmm(t) for t in b.get("speak_always") or []]
+        if b.get("max_silence_hours") is not None:
+            gap = float(b["max_silence_hours"])
+            if not math.isfinite(gap) or gap <= 0:
+                raise ValueError("broadcast %s: max_silence_hours must be a positive number" % b["name"])
+            b["max_silence_hours"] = gap
     return cfg
 
 
@@ -1773,11 +1779,102 @@ def is_all_clear(text: str) -> bool:
     return re.sub(r"[^a-z]", "", (text or "").lower()) in ("allclear", "nothing", "none")
 
 
+# What makes an optional slot worth playing (a broadcast's `valuable_when` replaces it).
+VALUABLE_WHEN_DEFAULT = """\
+- a hazard or alert that is new, or still active and not mentioned yet: a weather warning, Red Flag or fire
+  weather, an earthquake, a wildfire, smoke or poor air, a power outage or PG&E shutoff, a storm or flood
+- weather that changes plans: rain, strong wind or a storm starting or ending in the next few hours, or a
+  forecast that has clearly changed since they heard it
+- a meeting, appointment or reminder due in about the next two hours that was not mentioned yet
+- a road closure or a major delay on the usual routes when someone is likely to drive (weekday commute
+  hours, or before an appointment); ordinary collisions and shoulder incidents are routine
+- something at the house: people or vehicles detected, a door or lock open, an alarm, an internet outage,
+  the home battery or a car needing attention
+- a major non-political breaking story, or a big market move, not heard yet"""
+
+VALUE_PROMPT = """You decide whether a scheduled spoken update is worth playing on the house speakers.
+It is {time} on {date}. The household wants fewer, more useful updates: this one plays only if it tells
+them something important or valuable that they have not heard yet.
+
+What they already heard, oldest first:
+<heard>
+{heard}
+</heard>
+
+The update that would play now:
+<update>
+{text}
+</update>
+
+Worth playing when the update brings at least one of these, new or clearly changed since what they heard:
+{valuable_when}
+
+Never enough on their own: the time, a greeting, the current temperature, a forecast or outlook they
+already heard, routine traffic, a general news story, small changes in readings, a device coming back
+online, or anything they were already told. Be strict: when in doubt, do not play it. They would rather
+miss a marginal update than hear a routine one.
+
+Reply with JSON only: {{"speak": true or false, "reason": "one short sentence: the new item, or why there is none"}}"""
+
+
+def heard_reports(now: dt.datetime, limit: int = 6) -> list:
+    """Briefings the household actually heard in the last 26 hours, oldest first."""
+    if not JOURNAL:
+        return []
+    rows = JOURNAL.announcements(now.timestamp() - 26 * 3600, limit=50)
+    rows = [r for r in rows if r['kind'] == 'briefing' and r['status'] in ('delivered', 'partial')
+            and r['at'] <= now.timestamp()]
+    return list(reversed(rows[:limit]))
+
+
+def optional_slot(b: dict, when: dt.datetime) -> Tuple[bool, str]:
+    """(True, '') when this scheduled slot of an only_if_valuable broadcast may stay silent;
+    (False, why it must speak) for its speak_always times, after max_silence_hours without
+    any briefing, or for a broadcast without only_if_valuable."""
+    if not b.get("only_if_valuable"):
+        return False, ""
+    if when.time().replace(second=0, microsecond=0) in b.get("speak_always", []):
+        return False, "always spoken at %s" % when.strftime("%H:%M")
+    gap = b.get("max_silence_hours")
+    if gap:
+        heard = heard_reports(when)
+        if not heard:
+            return False, "nothing heard in the last day"
+        silent = (when.timestamp() - heard[-1]['at']) / 3600
+        if silent >= float(gap) - 0.25:             # slots are hourly; prepared a few minutes early
+            return False, "nothing spoken for %.0f hours" % silent
+    return True, ""
+
+
+def worth_speaking(b: dict, cfg: dict, text: str, when: dt.datetime) -> Tuple[bool, str]:
+    """Ask the model whether a drafted optional update tells the household something
+    important that they have not heard yet. Speaks when the answer can't be had."""
+    heard = '\n\n'.join('[%s]\n%s' % (dt.datetime.fromtimestamp(r['at']).strftime('%a %H:%M'), r['text'])
+                        for r in heard_reports(when)) or "(nothing in the last day)"
+    prompt = VALUE_PROMPT.format(time=when.strftime("%-I:%M %p"), date=when.strftime("%A %-d %B"), heard=heard,
+                                 text=text, valuable_when=(b.get("valuable_when") or VALUABLE_WHEN_DEFAULT).strip())
+    try:
+        raw = ask_json(prompt, dict(cfg.get("llm") or {}, web_search=False))
+        answer = json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', raw.strip()))
+        if not isinstance(answer, dict) or not isinstance(answer.get("speak"), bool):
+            raise ValueError("unexpected answer %r" % raw[:200])
+        return answer["speak"], str(answer.get("reason") or "").strip()
+    except Exception as e:
+        log.warning("[%s] could not judge whether the update is worth playing (%s); playing it", b["name"], e)
+        return True, "could not judge"
+
+
 def prepare_broadcast(b: dict, cfg: dict, when: dt.datetime, workdir: Path,
                       archive_text: bool = True, allow_silence: bool = False):
     """Script + audio for a broadcast. With b["only_if_issues"], a scheduled run
     (allow_silence) whose script is the ALL CLEAR answer, or whose LLM call fails,
-    returns audio None and nothing is played; other runs speak b["all_clear"]."""
+    returns audio None and nothing is played; other runs speak b["all_clear"].
+    With b["only_if_valuable"], a scheduled run outside speak_always (and within
+    max_silence_hours of the last briefing) is played only when the model judges
+    that the script brings important news; otherwise it is recorded as skipped."""
+    optional, why = optional_slot(b, when) if allow_silence else (False, "")
+    if why:
+        log.info("[%s] %s: %s", b["name"], when.strftime("%H:%M"), why)
     facts = briefing_facts(dt.datetime.now(), cfg, b['homepods']) if JOURNAL else None
     prompt = render_prompt(b["prompt"], when, cfg, facts)
     log.debug("[%s] prompt:\n%s", b["name"], prompt)
@@ -1786,7 +1883,7 @@ def prepare_broadcast(b: dict, cfg: dict, when: dt.datetime, workdir: Path,
         text, mentioned = result if facts is not None else (result, [])
     except Exception:
         log.exception("[%s] LLM request failed", b["name"])
-        if b.get("only_if_issues") and allow_silence:
+        if (b.get("only_if_issues") or optional) and allow_silence:
             return "", None, None
         fallback = cfg.get("failure_message")
         if not fallback:
@@ -1798,6 +1895,16 @@ def prepare_broadcast(b: dict, cfg: dict, when: dt.datetime, workdir: Path,
             log.info("[%s] nothing needs attention; staying silent", b["name"])
             return text, None, None
         text, mentioned = b.get("all_clear") or ALL_CLEAR_DEFAULT, []
+    if optional:
+        speak, reason = worth_speaking(b, cfg, text, when)
+        if not speak:
+            log.info("[%s] %s skipped, nothing valuable new: %s\n(draft: %s)", b["name"], when.strftime("%H:%M"),
+                     reason, text)
+            if JOURNAL and archive_text:
+                JOURNAL.progress(JOURNAL.announcement('briefing', b['name'], text, b['homepods'], facts=mentioned),
+                                 'skipped', reason[:300] or 'nothing valuable new')
+            return text, None, None
+        log.info("[%s] %s worth playing: %s", b["name"], when.strftime("%H:%M"), reason)
     log.info("[%s] script:\n%s", b["name"], text)
     aid = JOURNAL.announcement('briefing', b['name'], text, b['homepods'], facts=mentioned) if JOURNAL and archive_text else None
     try:
@@ -1814,7 +1921,7 @@ async def run_broadcast(b: dict, cfg: dict, when: dt.datetime, play_audio: bool 
     with tempfile.TemporaryDirectory(prefix="jarvis-") as tmp:
         text, audio, aid = await asyncio.to_thread(prepare_broadcast, b, cfg, when, Path(tmp), play_audio,
                                                    scheduled)
-        if audio is None:                   # only_if_issues broadcast with nothing to report
+        if audio is None:                   # nothing to report (only_if_issues) or nothing new (only_if_valuable)
             return
         if not play_audio:
             keep = BASE_DIR / ("last-%s.wav" % b["name"])
@@ -3101,6 +3208,8 @@ def main() -> int:
     t.add_argument("broadcast")
     t.add_argument("--no-play", action="store_true", help="generate audio but do not play it")
     t.add_argument("--homepod", action="append", help="override target HomePod(s)")
+    t.add_argument("--as-scheduled", action="store_true",
+                   help="decide as a scheduled run would (stay silent when there is nothing new)")
     cm = sub.add_parser("cameras", help="list cameras seen in UniFi detections")
     cm.add_argument("--watch", action="store_true", help="print detections live (walk past a camera)")
     pr = sub.add_parser("pair", help="pair with an AirPlay device that requires it (HomeView, Apple TV)")
@@ -3174,7 +3283,9 @@ def main() -> int:
         asyncio.run(list_devices())
     elif args.cmd == "next":
         for when, b in upcoming(cfg, dt.datetime.now())[:20]:
-            print("%s  %-16s -> %s" % (when.strftime("%a %Y-%m-%d %H:%M"), b["name"], ", ".join(b["homepods"])))
+            maybe = " (only if worth it)" if b.get("only_if_valuable") and when.time() not in b.get("speak_always", []) \
+                else " (only if issues)" if b.get("only_if_issues") else ""
+            print("%s  %-16s -> %s%s" % (when.strftime("%a %Y-%m-%d %H:%M"), b["name"], ", ".join(b["homepods"]), maybe))
     elif args.cmd == "test":
         matches = [b for b in cfg["broadcasts"] if b["name"] == args.broadcast]
         if not matches:
@@ -3183,7 +3294,8 @@ def main() -> int:
         b = dict(matches[0])
         if args.homepod:
             b["homepods"] = args.homepod
-        asyncio.run(run_broadcast(b, cfg, dt.datetime.now(), play_audio=not args.no_play))
+        asyncio.run(run_broadcast(b, cfg, dt.datetime.now(), play_audio=not args.no_play,
+                                  scheduled=args.as_scheduled))
     elif args.cmd == "cameras":
         return cameras_cmd(cfg, args.watch)
     elif args.cmd == "pair":

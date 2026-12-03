@@ -108,7 +108,11 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
                "quiet": bool(getattr(j, "QUIET", None) and j.QUIET.active(now))}
         nxt = [(w, b) for w, b in j.upcoming(cfg, now) if not b.get("on_demand")]
         if nxt:
-            out["next"] = {"at": nxt[0][0].strftime("%-I:%M %p"), "name": nxt[0][1]["name"]}
+            w, nb = nxt[0]
+            out["next"] = {"at": w.strftime("%-I:%M %p"), "name": nb["name"],
+                           # this slot plays only if it has news (or issues, for the night check)
+                           "optional": bool(nb.get("only_if_issues") or nb.get("only_if_valuable")
+                                            and w.time() not in nb.get("speak_always", []))}
         archive = cfg.get("archive_dir")
         if archive:
             files = sorted(Path(os.path.expanduser(archive)).glob("*.txt"))

@@ -801,7 +801,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
       document.title = shownName + " Display";
     }
     musicUpdate(s.music); musicSync();
-    $("v-next").textContent = speaking ? "speaking" : (v.next ? "next " + v.next.at : "");
+    $("v-next").textContent = speaking ? "speaking" : (v.next ? "next " + v.next.at + (v.next.optional ? " if news" : "") : "");
     var lb = v.last_briefing;
     $("said").textContent = lb ? lb.at + " · " + lb.text : "No briefing yet today.";
     chips.push(v.quiet ? ["Quiet mode", "warn"] : ["Voice active", "ok"]);

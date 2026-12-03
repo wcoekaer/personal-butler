@@ -1115,6 +1115,13 @@ broadcasts:
     start: "07:00"
     end: "21:00"
     homepods: [BasementHP, PrimaryHP, LivingHP]
+    # 07:00 and 21:00 always play. Every other hour is drafted as usual, then played only if it
+    # brings something important the house has not heard yet (a second, short model call
+    # decides; skipped drafts are logged and kept in the journal). After max_silence_hours
+    # without a briefing the next one plays regardless, so a quiet day still gets about four.
+    speak_always: ["07:00", "21:00"]
+    only_if_valuable: true
+    max_silence_hours: 5
 
   # Sunday evening: the week in review.
   - name: weekly
@@ -1151,6 +1158,14 @@ broadcasts:
     times: ["22:00"]
     homepods: [BasementHP, PrimaryHP, LivingHP]
     only_if_issues: true       # silent when nothing needs attention (a manual run says "all clear")
+    only_if_valuable: true     # ...and silent when it would only repeat what was already reported
+    valuable_when: |
+      - a door, gate, garage door or lock open or unlocked right now (always worth saying,
+        even if it was also open last night)
+      - people or vehicles detected tonight, an alarm, a water leak, an internet outage tonight
+      - a fault that is new since the last check, or one that has clearly got worse
+      Standing faults that were already reported (a sensor not reporting, a receiver
+      without data) are not enough on their own.
     all_clear: "All clear, sir. Everything is locked and quiet. Good night."
     prompt: |
       It is {time} on {date}. You are {assistant_name} doing the last check of the house

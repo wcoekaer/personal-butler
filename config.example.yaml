@@ -406,7 +406,9 @@ infrastructure:
   # oci:                       # also every running instance the OCI CLI finds, in every subscribed region
   #   profiles: [DEFAULT]      # profile names from ~/.oci/config
   #   cli: /opt/homebrew/bin/oci   # only when `oci` is not on the daemon's PATH
-  # skip: [build-box]          # host or instance names to leave out
+  # names:                     # show a cloud instance under another name (key: profile/instance, or the
+  #   DEFAULT/web-01: storefront   #  instance name alone in any profile); the instance itself is not renamed
+  # skip: [build-box]          # host or instance names to leave out (as shown, after names:)
   # email:
   #   to: [you@example.com]    # default: email_reports.to
   #   enabled: false           # check and show, but do not mail

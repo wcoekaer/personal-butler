@@ -229,7 +229,7 @@ def ssh_command(address: str, user: Optional[str], identity: Optional[str], extr
 # --------------------------------------------------------------------------- cloud
 def discover(profiles: List[str], cli: str, run: Callable = run_command, problems: Optional[List[str]] = None) -> List[dict]:
     """Every running instance of each OCI profile, in every subscribed region:
-    {name, group, address}. address is None for an instance without a public one."""
+    {name, group, address, profile}. address is None for an instance without a public one."""
     problems = problems if problems is not None else []
 
     def oci(profile: str, *args: str):
@@ -265,7 +265,7 @@ def discover(profiles: List[str], cli: str, run: Callable = run_command, problem
                     address = next((v["public-ip"] for v in vnics if v.get("public-ip")), None)
                 except Exception as e:
                     problems.append("%s %s %s: %s" % (profile, region, i.get("display-name"), e))
-                out.append({"name": i["display-name"], "address": address,
+                out.append({"name": i["display-name"], "address": address, "profile": profile,
                             "group": " · ".join([profile, names.get(i.get("compartment-id"), "?"), region])})
             return out
 
@@ -492,7 +492,10 @@ class Infrastructure:
                for h in self.cfg.get("hosts") or []]
         ocfg = self.cfg.get("oci") or {}
         if ocfg.get("profiles"):
-            out += discover(list(ocfg["profiles"]), ocfg.get("cli") or find_cli(), self.run_cmd, self.problems)
+            renames = self.cfg.get("names") or {}         # shown under another name: profile/instance or instance
+            for t in discover(list(ocfg["profiles"]), ocfg.get("cli") or find_cli(), self.run_cmd, self.problems):
+                t["name"] = renames.get("%s/%s" % (t["profile"], t["name"])) or renames.get(t["name"]) or t["name"]
+                out.append(t)
         skip = set(self.cfg.get("skip") or [])
         return [t for t in out if t["name"] not in skip]
 

@@ -221,7 +221,9 @@ changing anything:
 
 The hosts are the ones listed under `hosts`, plus, with `oci.profiles`, every running instance the OCI
 command line tool finds for those profiles in every region the tenancy subscribes to (reached at its
-public address). Each needs a key-based login that works without a prompt and passwordless `sudo`.
+public address). `names:` shows such an instance under a name of your own (`DEFAULT/web-01: storefront`,
+or just the instance name for any profile) without renaming it in the cloud; `skip:` leaves hosts out by the
+name shown. Each needs a key-based login that works without a prompt and passwordless `sudo`.
 A host seen for the first time has its SSH host key accepted once; a changed key is refused.
 
 When the check finishes, the result is mailed to `email.to` (or to `email_reports.to`) with the worst

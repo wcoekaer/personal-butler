@@ -245,6 +245,21 @@ class Checking(WithDirectory):
                          [("db1", "ok"), ("db1", "skipped")])           # one given by hand, one in the cloud without an address
         self.assertFalse(any("192.0.2.11" in " ".join(c) for c, _ in rig.ssh))
 
+    def test_a_cloud_instance_can_be_shown_under_another_name(self):
+        # names: renames what the cloud found (profile/instance or a bare instance name); hosts given by hand keep theirs
+        rig = Rig(self.dir, {"oci": {"profiles": ["prod"]}, "names": {"prod/web1": "storefront", "db1": "ledger"}},
+                  {"192.0.2.11": answer()})
+        rig.infra.check_all()
+        self.assertEqual(sorted((h["name"], h["group"], h["state"]) for h in rig.infra.hosts),
+                         [("db1", "", "ok"), ("ledger", "prod · acme · us-example-1", "skipped"),
+                          ("storefront", "prod · Apps · us-example-1", "ok"), ("web1", "", "ok")])
+        self.assertTrue(any(c[-2] == "admin@192.0.2.11" for c, _ in rig.ssh))   # still reached at the cloud address
+
+    def test_a_rename_for_another_profile_changes_nothing(self):
+        rig = Rig(self.dir, {"oci": {"profiles": ["prod"]}, "names": {"staging/web1": "storefront"}}, {"192.0.2.11": answer()})
+        rig.infra.check_all()
+        self.assertNotIn("storefront", [h["name"] for h in rig.infra.hosts])
+
     def test_cloud_trouble_is_remembered(self):
         rig = Rig(self.dir, {"oci": {"profiles": ["prod"]}})
         real = rig.cloud.__call__

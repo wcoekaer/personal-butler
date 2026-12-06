@@ -153,7 +153,7 @@ Prompt placeholders: `{assistant_name} {date} {time} {weekday} {part_of_day} {lo
 | **Calendar, Reminders, Mail** | JarvisContext helper (section 8) | snapshot every 5 min while you're logged in |
 | **OSP airspace server** | `airspace`, `feeds.flight_restrictions`, `feeds.low_aircraft` | Drones seen by *one* Remote ID sensor (`/api/drones`, filtered by `last_sensor`), with your own drone excluded by serial; NOTAM/TFR polygons near home; live ADS-B/UAT targets |
 | **RF scanner box** | `scanner` | An Oracle-RF-Server scanner's own broker: `rid/drones` (Bluetooth/Wi-Fi Remote ID), `/scanner/wifi` (incl. OpenDroneID beacons), `/scanner/rf` (HackRF sweep), `drone_scan` (900 MHz). Remote ID within `max_miles` is announced and added to the radar/briefings; RF-only and Wi-Fi-signature verdicts are HUD-only. One flight is announced once across this and the airspace sensor. Your own drone (`airspace.ignore_serials`) is never shown; while it flies, RF/Wi-Fi verdicts are attributed to it. |
-| **511.org traffic** | `traffic` | Accidents and full road closures in one county (incidents API + WZDx work zones). **Limit 60 requests/hour per token**: Jarvis polls about 15/h, caps at 40/h (persisted), honours `RateLimit-Remaining`/429. Per the 511 Data Disseminator Agreement §5.b, spoken output says *"Data provided by 511.org"*; no 511 marks in naming. Responses echo the token, so URLs and bodies are never logged. |
+| **511.org traffic** | `traffic` | Accidents and full road closures in one county (incidents API + WZDx work zones). **Limit 60 requests/hour per token**: Jarvis polls about 15/h, caps at 40/h (persisted), honors `RateLimit-Remaining`/429. Per the 511 Data Disseminator Agreement §5.b, spoken output says *"Data provided by 511.org"*; no 511 marks in naming. Responses echo the token, so URLs and bodies are never logged. |
 | **National Weather Service** | `feeds.weather_alerts` | `api.weather.gov/alerts/active?point=lat,lon`, public. Moderate+ alerts are announced; minor ones appear in briefings. The same feed carries official **non-weather emergency messages** relayed through the NWS (Evacuation Immediate, Civil Danger Warning, Shelter In Place …); the `emergency-message` rule speaks those as urgent, on every speaker, even in quiet mode. |
 | **USGS earthquakes** | `feeds.earthquakes` | real-time GeoJSON; `tiers` = (min magnitude, max miles). `urgent` rules, `{magnitude, miles}` from home or `{magnitude, region: California}` (USGS places it in the state: "…, CA" or "Northern California", not Baja California), make it `earthquake_urgent`; a quake whose magnitude USGS revises upward past an urgent rule is announced again as urgent |
 | **Wildfires** | `feeds.wildfires` | NIFC WFIGS current incidents (public ArcGIS, includes CAL FIRE incidents). CAL FIRE's own API blocks automated clients. |
@@ -164,6 +164,8 @@ Prompt placeholders: `{assistant_name} {date} {time} {weekday} {part_of_day} {lo
 | **NASA FIRMS** | `feeds.satellite_fires` | VIIRS (NOAA-20/21) and MODIS fire detections in a box around home; US data arrives within minutes of a satellite pass. New detections within `alert_miles` are announced, one per area per 12 h; within `watch_miles` they're in briefings and on the HUD. Free key: 5,000 requests/10 min. |
 | **NOAA SWPC** | `feeds.space_weather` | `services.swpc.noaa.gov` NOAA scales: a geomagnetic storm at `alert_level` (G3) or above is announced (Starlink/GPS may degrade; auroras mentioned from `aurora_level`), a forecast storm at that level once; G2+ in briefings. Public. |
 | **FAA NAS status** | `feeds.airports` | `nasstatus.faa.gov` airport status: ground stops and closures at `airports` are announced; ground delay programs and delays are in briefings and on the HUD. Public. |
+| **aviationweather.gov METARs** | `feeds.low_aircraft.altimeter_stations` | NOAA's public METAR API, no key: the newest altimeter setting among your nearby airports, fetched every 10 min (ignored once over 3 h old). ADS-B/UAT altitudes are pressure altitudes referenced to 29.92 inHg; on a high-pressure day they read hundreds of feet low. Only airport ids are sent. |
+| **SRTM terrain** (NASA, public domain) | `feeds.low_aircraft.terrain` | 1-arc-second tiles from AWS Open Data (`elevation-tiles-prod`, skadi layout), one 1°×1° tile (~6.5 MB) downloaded once to `~/Library/Caches/jarvis/feeds/terrain/` and read locally, so a low aircraft's height is measured over the ground under it rather than at the house's elevation (which matters on a hillside). Only the tile name is sent. If a tile can't be fetched, `home_elevation_ft` is the ground and the download is retried hourly. |
 | **Launch Library 2** | `feeds.launches` | Upcoming launches from `location_ids` (11 = Vandenberg). A launch that should be visible (dark or twilight sky at home, by the sun's altitude) gets a heads-up `lead_minutes` ahead with the compass direction; twilight launches are flagged for the glowing plume. Free tier 15 requests/hour: polled every 2 h, every 10 min within 3 h of a launch. |
 | **Mail** (JarvisContext) | `feeds.mail_watch` | Messages from chosen senders only, in the inbox and Trash (`mailboxes`; alerts are often read and deleted quickly), last `days`. `rules` are tried in order: `sender` substring, optional `subject` regex, event `kind`, `urgent_words` that make it `<kind>_urgent`, `dedupe` (one announcement per cooldown for the rule), `subject_strip` (regex for list prefixes), `summary: false` (don't append the first sentences of the message). The summary skips agency boilerplate (Everbridge's "powered by" line, "SMC Alert:" / "ALERTSF:" lead-ins), ends a headline line on its own instead of running it into the next sentence, and skips a sentence or headline that only repeats the subject; a bare subject ("Flood Advisory", or just the system's name) is replaced by the message's opening sentence, and dates like "until 11/20" are spoken as "until November 20". A kind without an alert rule is listed in briefings only. E.g. county and city emergency alerts (Rave, Everbridge/AlertSF), police notices (alerts spoken, community messages in briefings), "UPS: Package Scheduled for Delivery Today" (with the delivery window). A message Jarvis first sees more than `announce_within_minutes` (60) after Mail received it, because Mail or the helper stalled, is listed in briefings but not announced, unless it is urgent. A rule with `format: oci` reads Oracle Cloud alarm, event and announcement emails instead (see [Oracle Cloud alerts](#oracle-cloud-alerts)). Needs Mail running; add a watchdog source `health: mail_watch` to hear when it stops working. |
 | **GDACS** (UN / EC) | `feeds.gdacs` | Global disaster alerts (cyclones, floods, volcanoes, droughts, wildfires, tsunamis) rated Green/Orange/Red. Events at `levels` (Red) are announced, once per level; current Orange/Red ones are in briefings and on the HUD. Public RSS. |
@@ -543,8 +545,8 @@ it provides advice and does not change charging or loads.
 
 Enable `feeds.solar_weather.enabled: true` with your US `feeds.home` coordinates to use
 NWS cloud cover. This adjusts the installation's observed solar profile with an explicitly
-labelled heuristic; without fresh weather, forecasts use historical production. Early
-learning periods and missing hours are labelled low confidence. Battery telemetry older
+labeled heuristic; without fresh weather, forecasts use historical production. Early
+learning periods and missing hours are labeled low confidence. Battery telemetry older
 than 15 minutes makes the forecast unavailable. Predictions appear in energy and regular
 briefings, in the dashboard, and through `./jarvis forecast`.
 
@@ -607,7 +609,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest discover -s tests -v
 ### Wall display (HUD)
 
 `hud.py` and `hud/index.html` give Jarvis a wall display in the style of a holographic HUD.
-The layout is a fixed 1920×1080 stage centred in the browser window, made for a 1080p screen
+The layout is a fixed 1920×1080 stage centered in the browser window, made for a 1080p screen
 in full-screen mode. A smaller window (a laptop, an iPad, HomeView's 1088×1088 screen) shows
 the whole stage scaled down to fit, and a phone gets one scrolling column. Each column has a
 fixed height: if a panel has more than fits, its last lines fade out at the bottom.
@@ -625,6 +627,8 @@ It shows:
   30 by default, with its radar dot for the first 15), low aircraft that are announced (red: within
   `feeds.low_aircraft.radius_miles` and below `max_altitude_ft_agl`), and other aircraft within
   `display_radius_miles` below `display_max_altitude_ft_agl` (orange, shown only, never announced);
+  heights are above the ground under each aircraft, from its pressure altitude corrected with a
+  nearby airport's altimeter setting (`altimeter_stations`) and SRTM terrain (`terrain`);
   optionally over a soft satellite picture of the area
 - locks, open doors and camera detections, and for 30 minutes after a person alert a picture
   from that camera
@@ -652,14 +656,14 @@ Configure it under `hud:` in `config.yaml`.
   (`volume`), which dips to `duck` while Jarvis speaks. The choice is remembered per display.
   With `publish: true` the remote page gets it too, encrypted like the voice audio.
 - **Satellite picture under the radar:** with `hud.radar_map.enabled`, the airspace radar lies
-  over a soft satellite picture of the surroundings: north up, centred on `feeds.home`, 3 miles
-  from the centre to the rim, like the radar. Jarvis fetches it once (again only when the home
-  or the source changes) and keeps it under `~/Library/Caches/jarvis`. The display greys, dims
+  over a soft satellite picture of the surroundings: north up, centered on `feeds.home`, 3 miles
+  from the center to the rim, like the radar. Jarvis fetches it once (again only when the home
+  or the source changes) and keeps it under `~/Library/Caches/jarvis`. The display grays, dims
   and tints it; `opacity` (0 to 1, default 0.65) sets how strongly it shows. The default source
   is USGS The National Map orthoimagery: public domain, no key, United States only. Elsewhere,
   set `source` to any service that exports an image for a Web Mercator bounding box, and
   `credit` to what its terms require (shown in the footer). The request tells that service
-  where the house is. The remote page gets the picture encrypted, because it is centred on
+  where the house is. The remote page gets the picture encrypted, because it is centered on
   the house.
 - **Picture of a person alert:** with `hud.camera_shots.enabled`, each alert for a person (a
   `detection` rule that fires, also in quiet mode, when nothing is spoken) puts one picture

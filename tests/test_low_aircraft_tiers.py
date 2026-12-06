@@ -20,6 +20,7 @@ class LowAircraftTiers(unittest.TestCase):
         f.cfg = {"radius_miles": 2, "max_altitude_ft_agl": 1200, "home_elevation_ft": 800,
                  "display_radius_miles": 3, "display_max_altitude_ft_agl": 4000}
         f.home, f.interval, f.primed, f.journal, f.state, f.events = HOME, 30, True, None, {}, []
+        f.terrain = None   # the house's elevation is the ground (terrain is in test_low_aircraft_altitude)
         f.listeners = [f.events.append]
 
         async def get_json(session, url, **kw):

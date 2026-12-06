@@ -363,8 +363,11 @@ feeds:
   low_aircraft:                # manned aircraft low near the house (ADS-B/UAT via the airspace server)
     poll_seconds: 30
     radius_miles: 2
-    max_altitude_ft_agl: 1500
-    home_elevation_ft: 820
+    max_altitude_ft_agl: 1500  # height above the ground under the aircraft (SRTM terrain)
+    altimeter_stations: []     # nearby airports with METARs, e.g. [KSFO]: aircraft report pressure
+                               # altitude (29.92 inHg), off by ~1,000 ft per inHg of local pressure
+    terrain: true              # download the SRTM tile(s) around home once (~6.5 MB each)
+    home_elevation_ft: 820     # the ground wherever terrain is off or unavailable
     linger_minutes: 5          # a helicopter staying this long is announced as circling
     display_radius_miles: 3    # HUD radar only (orange dots, never announced): other aircraft
     display_max_altitude_ft_agl: 4000   # within this range and below this height above ground
@@ -1094,7 +1097,7 @@ segments:
   - from: "15:45"
     to: "17:44"
     instructions: |
-      Late afternoon: summarise the traffic section for the evening drive
+      Late afternoon: summarize the traffic section for the evening drive
       (incidents and closures on the routes you drive), crediting "data provided by 511.org". Mention sunset
       time once.
   - from: "20:45"
@@ -1163,7 +1166,7 @@ broadcasts:
       day), security (camera activity by camera, anything unusual at night,
       drones), anything notable from the alerts (outages, earthquakes, fires,
       weather, traffic), and a one-line look at the coming week's weather for
-      {location} (web search). Group and summarise; do not list every alert.
+      {location} (web search). Group and summarize; do not list every alert.
       If traffic is mentioned, say "data provided by 511.org". Close with a
       brief, understated sign-off.
 
@@ -1235,5 +1238,5 @@ broadcasts:
       solar production and house load right now, in kilowatts; the battery
       runway; today's solar and house use so far; and whether tomorrow looks
       sunny or overcast (web search: cloud cover for {location} tomorrow), with
-      a one-sentence judgement of whether the battery will be comfortable
+      a one-sentence judgment of whether the battery will be comfortable
       overnight. The house runs off-grid; never mention grid status.

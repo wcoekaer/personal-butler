@@ -13,6 +13,10 @@ Sources and their terms:
   - IQAir AirVisual (free Community plan, IQAIR_API_KEY): 10,000 calls/month,
     5/minute; credited as IQAir when spoken.
   - OSP airspace server (AIRSPACE_URL / AIRSPACE_API_KEY): NOTAMs and live targets.
+  - aviationweather.gov METAR API (NOAA, public, no key): the altimeter setting that
+    corrects aircraft pressure altitudes; requested by airport id only.
+  - SRTM 1-arc-second terrain (NASA, public domain) from AWS Open Data
+    (elevation-tiles-prod): one 1x1 degree tile, downloaded once and read locally.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ import logging
 import math
 import os
 import re
+import struct
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -63,6 +68,91 @@ def parse_time(value) -> Optional[dt.datetime]:
 
 def local_hm(t: Optional[dt.datetime]) -> str:
     return t.astimezone().strftime("%-I:%M %p") if t else "?"
+
+
+def true_altitude_ft(pressure_alt_ft: float, altimeter_hpa: Optional[float]) -> float:
+    """ADS-B/UAT altitudes are pressure altitudes (referenced to 29.92 inHg / 1013.25 hPa).
+    With the local altimeter setting this gives the altitude above sea level, as a
+    cockpit altimeter would show it (standard atmosphere). High pressure makes the
+    pressure altitude read low: at 30.18 inHg by about 240 ft."""
+    if not altimeter_hpa:
+        return pressure_alt_ft
+    static_hpa = 1013.25 * (1 - pressure_alt_ft / 145366.45) ** (1 / 0.190284)
+    return 145366.45 * (1 - (static_hpa / altimeter_hpa) ** 0.190284)
+
+
+class Terrain:
+    """Ground elevation under a point, from SRTM 1-arc-second tiles (NASA, public domain)
+    as AWS Open Data serves them (elevation-tiles-prod, "skadi" layout). Each 1x1 degree
+    tile (about 6.5 MB) is downloaded once into the cache and read locally: only the
+    tile's name leaves the house, never a position."""
+
+    URL = "https://s3.amazonaws.com/elevation-tiles-prod/skadi/{folder}/{name}.hgt.gz"
+    RETRY_SECONDS = 3600
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.tiles: Dict[str, bytes] = {}
+        self.failed_at: Dict[str, float] = {}
+
+    @staticmethod
+    def tile_name(lat: float, lng: float) -> str:
+        la, lo = math.floor(lat), math.floor(lng)
+        return "%s%02d%s%03d" % ("N" if la >= 0 else "S", abs(la), "E" if lo >= 0 else "W", abs(lo))
+
+    async def ensure(self, session, lat: float, lng: float) -> None:
+        """Load the tile under (lat, lng), downloading it first if it isn't cached."""
+        import gzip
+
+        name = self.tile_name(lat, lng)
+        if name in self.tiles or time.time() - self.failed_at.get(name, 0) < self.RETRY_SECONDS:
+            return
+        path = self.folder / (name + ".hgt.gz")
+        try:
+            if not path.exists():
+                import aiohttp
+
+                url = self.URL.format(folder=name[:3], name=name)
+                async with session.get(url, headers={"User-Agent": USER_AGENT},
+                                       timeout=aiohttp.ClientTimeout(total=180)) as r:
+                    if r.status != 200:
+                        raise RuntimeError("terrain tile %s HTTP %s" % (name, r.status))
+                    body = await r.read()
+                self.folder.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_bytes(body)
+                tmp.replace(path)
+            data = gzip.decompress(path.read_bytes())
+            n = math.isqrt(len(data) // 2)
+            if n < 2 or n * n * 2 != len(data):
+                raise ValueError("terrain tile %s has an unexpected size" % name)
+            self.tiles[name] = data
+        except Exception as e:
+            self.failed_at[name] = time.time()
+            log.warning("terrain tile %s unavailable (%s); using the house elevation", name, str(e)[:100])
+
+    def elevation_ft(self, lat: float, lng: float) -> Optional[float]:
+        """Ground elevation in feet (bilinear between the four posts around the point);
+        None when the tile isn't loaded or the point is in a void."""
+        data = self.tiles.get(self.tile_name(lat, lng))
+        if not data:
+            return None
+        n = math.isqrt(len(data) // 2)
+        row = (math.floor(lat) + 1 - lat) * (n - 1)     # rows run north to south
+        col = (lng - math.floor(lng)) * (n - 1)
+        r0, c0 = min(int(row), n - 2), min(int(col), n - 2)
+        fr, fc = row - r0, col - c0
+
+        def post(r: int, c: int) -> int:
+            i = 2 * (r * n + c)
+            return struct.unpack(">h", data[i:i + 2])[0]
+
+        corners = [post(r0, c0), post(r0, c0 + 1), post(r0 + 1, c0), post(r0 + 1, c0 + 1)]
+        if -32768 in corners:
+            return None
+        meters = (corners[0] * (1 - fr) * (1 - fc) + corners[1] * (1 - fr) * fc
+                  + corners[2] * fr * (1 - fc) + corners[3] * fr * fc)
+        return meters * 3.28084
 
 
 class Feed:
@@ -446,9 +536,43 @@ class FlightRestrictions(Feed):
 
 class LowAircraft(Feed):
     """Manned aircraft low and close to the house (ADS-B/UAT via the airspace
-    server); notes helicopters that linger (circling) nearby."""
+    server); notes helicopters that linger (circling) nearby.
+
+    Height above ground is measured over the ground under the aircraft (SRTM terrain),
+    from its pressure altitude corrected with the altimeter setting of a nearby airport
+    (aviationweather.gov METAR). Without them, the house's elevation is the ground and
+    the pressure altitude is used as reported."""
 
     name = "low_aircraft"
+    METAR_URL = "https://aviationweather.gov/api/data/metar?ids=%s&format=json"
+
+    def __init__(self, cfg: dict, home: Tuple[float, float]):
+        super().__init__(cfg, home)
+        self.terrain = Terrain(STATE_DIR / "terrain") if cfg.get("terrain", True) else None
+
+    async def altimeter_hpa(self, session) -> Optional[float]:
+        """The newest altimeter setting among `altimeter_stations`, refreshed every 10 minutes;
+        None when none is configured or the newest report is over 3 hours old."""
+        stations = [str(s).strip().upper() for s in self.cfg.get("altimeter_stations") or [] if str(s).strip()]
+        if not stations:
+            return None
+        alt = self.state.get("altimeter") or {}
+        if time.time() - alt.get("fetched", 0) >= 600:
+            alt["fetched"] = time.time()
+            try:
+                reports = await self.get_json(session, self.METAR_URL % ",".join(stations))
+                usable = [m for m in reports or [] if m.get("icaoId") in stations
+                          and isinstance(m.get("altim"), (int, float)) and 900 <= m["altim"] <= 1100
+                          and isinstance(m.get("obsTime"), (int, float))]
+                if usable:
+                    m = max(usable, key=lambda x: x["obsTime"])
+                    alt.update(hpa=float(m["altim"]), station=m["icaoId"], observed=float(m["obsTime"]))
+            except Exception as e:
+                log.warning("low_aircraft: altimeter setting unavailable (%s)", str(e)[:100])
+            self.state["altimeter"] = alt
+        if alt.get("hpa") and time.time() - alt.get("observed", 0) <= 3 * 3600:
+            return alt["hpa"]
+        return None
 
     async def poll(self, session) -> None:
         url = (os.environ.get("AIRSPACE_URL") or "").rstrip("/")
@@ -458,11 +582,18 @@ class LowAircraft(Feed):
         data = await self.get_json(session, url + "/api/targets", headers={"X-API-Key": key})
         radius = float(self.cfg.get("radius_miles", 2))
         ceiling = float(self.cfg.get("max_altitude_ft_agl", 1500))
-        ground = float(self.cfg.get("home_elevation_ft", 820))
+        home_ground = float(self.cfg.get("home_elevation_ft", 820))   # used where terrain is unknown
         linger = float(self.cfg.get("linger_minutes", 5))
         # display-only tier: shown on the HUD radar (orange), never announced
         show_radius = float(self.cfg.get("display_radius_miles", 3))
         show_ceiling = float(self.cfg.get("display_max_altitude_ft_agl", 4000))
+        altimeter = await self.altimeter_hpa(session)
+        if self.terrain:
+            reach = max(radius, show_radius) / 69.0   # the tiles under the whole radar area
+            for dlat in (-reach, reach):
+                for dlng in (-reach, reach):
+                    await self.terrain.ensure(session, self.home[0] + dlat,
+                                              self.home[1] + dlng / math.cos(math.radians(self.home[0])))
         now = dt.datetime.now()
         tracks: Dict[str, dict] = self.state.get("tracks", {})
         seen_now = set()
@@ -472,7 +603,8 @@ class LowAircraft(Feed):
             if "remote" in proto or t.get("latitude") is None or t.get("altitude_ft") is None:
                 continue  # drones are handled by the airspace drone monitor
             miles = self.distance(t["latitude"], t["longitude"])
-            agl = float(t["altitude_ft"]) - ground
+            ground = self.terrain.elevation_ft(t["latitude"], t["longitude"]) if self.terrain else None
+            agl = true_altitude_ft(float(t["altitude_ft"]), altimeter) - (home_ground if ground is None else ground)
             vtype = (t.get("vehicle_type") or "aircraft").lower()
             heli = "heli" in vtype or "rotor" in vtype
             label = t.get("callsign") or ("helicopter" if heli else "aircraft")

@@ -83,6 +83,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # install.s
 ./install.sh daemon                           # start at boot (asks for sudo; run in a real terminal)
 ./install.sh context                          # calendar / reminders / mail helper (optional)
 ./install.sh homekit-bridge                   # Apple Home -> MQTT bridge + its watchdog (optional, section 7)
+./install.sh netwatch                         # network display for a UniFi network (optional, section 10)
 ```
 
 After changing `config.yaml` or the code: `./install.sh restart`.
@@ -106,6 +107,7 @@ a file. `.env.example` lists them all.
 | `ECOFLOW_ACCESS_KEY`, `ECOFLOW_SECRET_KEY` | EcoFlow Developer API (`feeds.ecoflow`) |
 | `FIRMS_MAP_KEY` | NASA FIRMS satellite fire detections (`feeds.satellite_fires`; free key by email) |
 | `PROTECT_NVR_API_KEY` | UniFi Protect Integration API key of a separate NVR (`feeds.protect_nvr`; the NVR's UniFi OS: Settings > Control Plane > Integrations) |
+| `UNIFI_HOST`, `UNIFI_USERNAME`, `UNIFI_PASSWORD` | the UniFi gateway, for the network display (`netwatch`; a local account with the least access that works, see section 10) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | emailing the briefing audio (`email_reports`; e.g. an iCloud app-specific password) |
 | `CLICKSEND_USERNAME`, `CLICKSEND_API_KEY` | texting alerts by SMS (`sms`; ClickSend Dashboard > Developers > API credentials) |
 | `JARVIS_TEAM_ID`, `JARVIS_BUNDLE_PREFIX` | code signing for the JarvisHome bridge |
@@ -135,6 +137,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `sms` | text alerts by SMS through ClickSend (`to`, filters, cost guards; section 6) |
 | `overnight` | the window (`from`/`to`) the 07:00 overnight recap covers |
 | `hud` | wall display: port, refresh, remote publishing, `music`, `camera_shots` (a picture of each person alert), `radar_map` (satellite picture under the radar) |
+| `netwatch` | the network display, a second wall display with its own service: port, home services to watch, alert thresholds, remote publishing (section 10) |
 | other | `log_file`, `archive_dir` (briefing scripts), `context_file`, `memory_count`, `flourish_probability`, `failure_message` |
 | `alerts`, `alert_homepods` | real-time alert rules (section 6) |
 
@@ -551,6 +554,7 @@ than 15 minutes makes the forecast unavailable. Predictions appear in energy and
 briefings, in the dashboard, and through `./jarvis forecast`.
 
 **Persistent conditions.** Each rule watches a specific MQTT topic or wildcard and a JSON
+| `com.jarvis.netwatch` | the network display (LaunchAgent, kept alive; `netwatch.log`) |
 `field`, with one of `equals`, `above`, or `below`. `for_minutes` controls the sustained
 duration before speech, `clear_minutes` debounces recovery, and `repeat_minutes` controls
 follow-ups (zero means once per episode). Numeric rules support `hysteresis`.
@@ -725,6 +729,51 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
 
 **Encounter reviews.** In **Timeline → Private notes**, link the observations you choose. Review their timestamps, channel and proximity, export those entries, or preview the summary before sending it to Guard.
 
+### Network display
+
+`netwatch/` is a second wall display, in the same style, for the network itself: a UniFi gateway
+(developed with UniFi OS 6.1 and UniFi Network 11.1) with everything attached to it. It runs as its own service, so the house
+display does not depend on it and neither can disturb the other. It only reads: the one kind of
+request it may send besides a GET is a search in the gateway's own logs.
+
+With a hundred devices, the rule is that healthy things are dots and counts, and only trouble gets
+a name. The display shows:
+
+- **The network, live:** the gateway in the middle, the internet connections above it, and below it every
+  switch, access point, power unit and bridge, laid out as they are wired. Dots on the lines are real
+  traffic. Point at a device for its details; left alone, the display tours them.
+- **Internet connections:** traffic, share of the load, latency, health checks, 5G signal, the last speed
+  test, and 24 hours of traffic.
+- **Hostile traffic:** connection attempts from outside that the gateway stopped, by country, service and
+  source, replayed on a map; intrusion detections, honeypot hits, port scanners. What UniFi records decides
+  what can be shown: attempts stopped by country blocking and intrusion prevention are recorded, those
+  dropped by the default "block everything" rule are not, unless you turn on logging for it.
+- **Alerts** with a severity, a start and a duration, and what was resolved in the last two days: devices
+  offline (a dead switch is one alert that names what it cuts off), internet connections down, slow or
+  failing their checks, overheating, VPN tunnels, cameras, door readers, phones and Connect displays, disks,
+  a UPS on battery, a surge of attempts, intrusions, an admin who never signed in before, unusually many
+  sign-ins, and home services that stop. When something cannot be read, its alerts stay as they were.
+  Alerts are shown only; nothing is spoken or texted.
+- **Updates waiting** for UniFi OS, devices, Homebridge and Home Assistant.
+- **Home services** (`netwatch.services`), Wi-Fi airtime, UniFi apps, power, and the network log.
+
+Set it up:
+
+1. Create a local UniFi account and put it in `.env` (`UNIFI_HOST`, `UNIFI_USERNAME`,
+   `UNIFI_PASSWORD`). The service only reads, so try the View Only role first (not tested yet).
+2. Fill in `netwatch:` in `config.yaml`. `.venv/bin/python -m netwatch --once` checks everything once
+   and prints the result.
+3. `./install.sh netwatch` (run it again after a change to the settings or the code). If macOS asks
+   whether Python may find devices on your local network, allow it.
+
+- **Local, live:** `http://<this-mac>:8792/?token=<HUD_TOKEN>`.
+- **Remote:** with `netwatch.remote.enabled`, the page and an encrypted snapshot go to a web folder of
+  their own, with the same key as the house display: `https://<host>/<path>/#k=<HUD_REMOTE_KEY>`. The
+  service notices when someone has the page open (from the time the web server last read the snapshot; the
+  file system must record access times). It then follows the gateway's event stream and uploads every
+  5 seconds; otherwise it polls every 20 seconds and uploads every 30. Make the folder first, and
+  make it writable for the account used.
+
 **School and hospital help.** Open **Get Help → Get help here** for role-specific school and hospital services, family updates, staff acknowledgment and private class accountability. **Get Help → School emergency help** offers silent local guidance and U.S. emergency calling. Authorized school and district bulletins persist until an explicit all-clear. Try the fictional district, including a disconnected student and family reunification, with `.venv/bin/python drills.py --school-drill --port 18942`. Institutions issue access separately from household pairing. Staff and shared kiosks can use the browser portal. **Get Help → Oracle Radio** opens a configured Oracle workspace with the intended channel shown in Jarvis. [Institution setup, workflows and radio support](docs/institution-help.md)
 
 **Replay and draft a handoff.** Run the following from the repository root for a synthetic reserve incident, a late observation and a rejected contact notification. The optional handoff command also accepts an authorized JSON incident with a title, timestamped entries and optional questions.
@@ -773,3 +822,6 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
 | CAL FIRE returns 403 | expected; wildfires come from NIFC WFIGS |
 | A speaker shows `needs pairing` / playback fails with HTTP 470 | screen devices (Apple TV, HomeView) need `./jarvis pair`; see section 7 |
 | A HomePod is "not found on the network" | it may be installing a HomePod update or restarting after a rename; retry in a few minutes |
+- **Network display** (`netwatch`): its snapshot holds device names, your public addresses and the addresses
+  of people who tried to get in, but no hardware addresses, keys or passwords. The remote copy is encrypted
+  like the house display's; the local one needs `HUD_TOKEN` (without one it is served on the Mac only).

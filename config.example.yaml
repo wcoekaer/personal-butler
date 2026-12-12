@@ -496,6 +496,35 @@ homekit:
     - {name: Hearth Energy, broadcast: energy}
     - {name: Hearth Quiet, type: quiet}
   quiet_until: "07:00"
+# Network display: a second wall display, for a UniFi network (the netwatch/ folder). A service of its own:
+# ./install.sh netwatch. It only reads from UniFi. Sign-in: UNIFI_HOST, UNIFI_USERNAME, UNIFI_PASSWORD in .env
+# (a local account). HUD_TOKEN and HUD_REMOTE_KEY are shared with the house display.
+netwatch:
+  enabled: false
+  port: 8792
+  apps: [protect, access, talk, connect]    # the UniFi applications you run on the gateway
+  # nvr: {host: 192.0.2.20}      # a separate Protect NVR; needs PROTECT_NVR_API_KEY
+  latency_warn_ms: 150             # an internet connection slower than this is a warning
+  spike_min: 100                   # attempts in one hour before it can count as a surge (and 3x the normal hour)
+  quiet_after_days: 7              # a warning that lasts longer than this becomes a quiet note
+  ignore: []                       # alert titles never to raise, e.g. "Spare AP offline" ("*" matches anything)
+  services:                        # what else should be running. level: crit shows it in red; default warn
+    - {name: Homebridge, kind: homebridge, url: "https://homebridge.example.com:8581", level: crit}    # its UI
+    - {name: Home Assistant, kind: homeassistant, url: "http://192.0.2.30:8123", level: crit}
+    - {name: MQTT broker, kind: mqtt, level: crit}                     # MQTT_* in .env
+    - {name: Hearth, kind: file, path: ~/Library/Caches/jarvis/hud-status.json, max_age_seconds: 240, level: crit}
+    - {name: HomeKit to MQTT, kind: mqtt_heartbeat, topic: homekit/bridge/heartbeat, max_age_seconds: 300}
+    - {name: Protect to MQTT, kind: mqtt_topic, topic: /unifi/protect/availability, expect: online}
+    - {name: Lighting bridge, kind: client, match: lighting-bridge}    # on the network: UniFi name, host name or address
+    # - {name: Media server, kind: http, url: "http://192.0.2.40:32400/identity"}
+    # - {name: Backup server, kind: tcp, host: 192.0.2.41, port: 22}
+  remote:                          # a web folder of its own, beside the house display's
+    enabled: false
+    host: www.example.com
+    identity: ~/.ssh/id_ed25519
+    path: /var/www/example/network
+    # watched_seconds: 5 / idle_seconds: 30 under netwatch set how often it uploads
+
   # homepods: [Kitchen]        # where on-demand briefings play (default: the broadcast's)
   port: 51826
   pincode: "123-45-678"        # <-- choose your own 8-digit setup code

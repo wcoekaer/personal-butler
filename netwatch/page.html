@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Network Display</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<!--SOURCE-->
+<style>
+/* The network display: sister of hud/index.html and drawn with the same frame, type, colors and motion.
+   A fixed 1920×1080 stage, centered and scaled down to fit; phones get one scrolling column.
+   Columns: home services, Wi-Fi, apps, power | the live network, uplinks, 24 h trace | hostile traffic | alerts.
+   Healthy things are dots and counts. Only trouble gets a name and a color. */
+:root {
+  color-scheme: dark;
+  --bg: #02070c;
+  --panel: rgba(12, 34, 50, 0.38);
+  --line: rgba(110, 214, 255, 0.20);
+  --line-hot: rgba(110, 214, 255, 0.55);
+  --cyan: #6ed6ff;
+  --text: #dcf5ff;
+  --muted: #7ea4b6;
+  --amber: #ffb547;
+  --red: #ff5a52;
+  --green: #5ff0b0;
+  --violet: #a98bff;
+  --hostile: #ff8a4c;
+  --f-hud: "Chakra Petch", "Avenir Next Condensed", system-ui, sans-serif;
+  --f-data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); overflow: hidden; font: 16px/1.45 var(--f-hud); }
+[hidden] { display: none !important; }
+#bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+.scan { position: fixed; inset: 0; pointer-events: none; z-index: 1;
+        background: repeating-linear-gradient(0deg, rgba(255,255,255,0.018) 0 1px, transparent 1px 3px); }
+.hud { position: absolute; left: 50%; top: 50%; z-index: 2; width: 1920px; height: 1080px;
+  transform: translate(-50%, -50%) scale(var(--fit, 1)); padding: 20px 28px 16px;
+  display: grid; grid-template-columns: 334px minmax(0, 1fr) 338px 338px; grid-template-rows: auto minmax(0, 1fr) auto; gap: 14px 18px; }
+header.bar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-bottom: 8px; flex-wrap: wrap; position: relative; }
+header.bar::after, footer.foot::before { content: ""; position: absolute; left: 0; right: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line-hot), transparent); }
+header.bar::after { bottom: 0; }
+.brand { font-weight: 600; letter-spacing: 0.42em; color: var(--cyan); font-size: 1.2rem; text-shadow: 0 0 12px rgba(110,214,255,0.55);
+  display: flex; align-items: center; gap: 10px; }
+.brand .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+.brand small { letter-spacing: 0.14em; color: var(--muted); font-weight: 400; font-size: 0.7rem; text-shadow: none; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.chip { font: 500 0.66rem var(--f-data); letter-spacing: 0.1em; text-transform: uppercase; border: 1px solid var(--line); padding: 3px 8px;
+  color: var(--muted); background: rgba(5,20,30,.5); text-decoration: none; }
+a.chip:hover { color: var(--text); border-color: var(--line-hot); }
+a.chip:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.chip.ok { color: var(--green); border-color: rgba(95,240,176,.4); }
+.chip.warn { color: var(--amber); border-color: rgba(255,181,71,.5); }
+.chip.crit { color: var(--red); border-color: rgba(255,90,82,.7); box-shadow: 0 0 12px rgba(255,90,82,.35); }
+
+.col { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; }
+.panel { position: relative; background: var(--panel); border: 1px solid var(--line); padding: 11px 13px 12px; min-width: 0; }
+.col > .panel { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; }
+.col > .panel.grow { flex: 1 1 0; }
+.panel .body { min-height: 0; overflow: hidden; }
+.panel .body.more { -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 30px), transparent); }
+.panel::before, .panel::after { content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; border-color: var(--cyan); border-style: solid; opacity: .8; }
+.panel::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+.panel::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+.panel.warn { border-color: rgba(255,181,71,.45); } .panel.warn::before, .panel.warn::after { border-color: var(--amber); }
+.panel.crit { border-color: rgba(255,90,82,.6); } .panel.crit::before, .panel.crit::after { border-color: var(--red); }
+.panel h2 { margin: 0 0 7px; font: 500 0.68rem var(--f-data); letter-spacing: 0.2em; text-transform: uppercase; color: var(--cyan);
+  display: flex; justify-content: space-between; gap: 8px; }
+.panel h2 span { color: var(--muted); letter-spacing: 0.06em; text-transform: none; }
+.sub-h { font: 0.64rem var(--f-data); letter-spacing: 0.18em; color: var(--muted); margin: 10px 0 4px; text-transform: uppercase; display: flex; justify-content: space-between; gap: 8px; }
+.sub-h span + span { letter-spacing: 0.04em; text-transform: none; }
+.row { display: flex; justify-content: space-between; gap: 10px; font-size: 0.85rem; padding: 1px 0; }
+.row b { font: 500 0.8rem/1.6 var(--f-data); color: var(--text); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row .k { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .k em { font-style: normal; color: var(--text); }
+.warn-text, .row b.warn-text { color: var(--amber); } .crit-text, .row b.crit-text { color: var(--red); } .ok-text, .row b.ok-text { color: var(--green); }
+.none { color: var(--muted); font-size: 0.8rem; }
+.who { font: 0.68rem/1.45 var(--f-data); color: var(--amber); opacity: .85; margin: -1px 0 4px; padding-left: 12px; border-left: 1px solid rgba(255,181,71,.4); }
+
+/* home services */
+.main-svc { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; gap: 1px 9px; align-items: center; padding: 3px 0 5px; }
+.main-svc .n { font-size: 0.98rem; } .main-svc .v { font: 500 0.8rem var(--f-data); }
+.main-svc .s { grid-column: 2 / -1; font: 0.7rem var(--f-data); color: var(--muted); }
+.lamp { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px rgba(95,240,176,.7); }
+.lamp.bad { background: var(--red); box-shadow: 0 0 10px var(--red); } .lamp.idle { background: var(--muted); box-shadow: none; }
+.dots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 14px; margin-top: 5px; }
+.dots div { display: grid; grid-template-columns: 7px minmax(0, 1fr); gap: 8px; align-items: center; font-size: 0.78rem; color: var(--muted); padding: 1px 0; }
+.dots span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dots .lamp { width: 6px; height: 6px; box-shadow: none; opacity: .85; }
+.dots .down { color: var(--red); } .dots .down .lamp { opacity: 1; box-shadow: 0 0 8px var(--red); }
+
+/* Wi-Fi: name, airtime in use per band, clients */
+.ap { display: grid; grid-template-columns: minmax(0, 1fr) 40px 40px 40px 26px; gap: 8px; align-items: center; font-size: 0.8rem; padding: 2px 0; }
+.ap .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.ap.off .n { color: var(--red); } .ap.off .gone { grid-column: 2 / -1; color: var(--red); font: 500 0.74rem var(--f-data); text-align: right; }
+.ap b { font: 500 0.8rem var(--f-data); text-align: right; font-variant-numeric: tabular-nums; }
+.ap.head { font: 0.6rem var(--f-data); color: var(--muted); padding-bottom: 3px; } .ap.head span + span { text-align: center; } .ap.head span:last-child { text-align: right; }
+.meter { height: 4px; border-radius: 2px; background: rgba(110,214,255,.14); overflow: hidden; }
+.meter i { display: block; height: 100%; border-radius: 2px; background: var(--cyan); transition: width .9s cubic-bezier(.2,.8,.2,1); }
+.meter i.warn { background: var(--amber); } .meter i.crit { background: var(--red); }
+.meter.void { background: transparent; }
+.gauge { padding: 3px 0 5px; } .gauge .row { padding: 0 0 3px; }
+
+/* center: clock, network, uplinks, trace */
+.center { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 12px; min-width: 0; min-height: 0; }
+.clock { display: flex; align-items: baseline; justify-content: center; gap: 22px; }
+.clock .time { font: 500 3rem/1 var(--f-data); letter-spacing: 0.04em; white-space: nowrap; text-shadow: 0 0 22px rgba(110,214,255,.45); }
+.clock .time .sec { font-size: 0.42em; color: var(--cyan); margin-left: 4px; }
+.clock .date { color: var(--muted); letter-spacing: 0.24em; text-transform: uppercase; font-size: 0.74rem; }
+.net { position: relative; min-height: 0; }
+#net { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.corner { position: absolute; pointer-events: none; }
+.corner.tl { left: 0; top: 0; } .corner.tr { right: 0; top: 0; text-align: right; }
+.corner.bl { left: 0; bottom: 0; } .corner.br { right: 0; bottom: 0; text-align: right; }
+.big { font: 500 2.1rem/1 var(--f-data); text-shadow: 0 0 14px rgba(110,214,255,.35); white-space: nowrap; }
+.big small { font-size: 0.82rem; color: var(--muted); margin-left: 5px; text-shadow: none; }
+.corner .big.sm { font-size: 1.5rem; }
+.corner .k { font: 0.7rem/1.5 var(--f-data); color: var(--muted); margin-top: 5px; }
+.key { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); display: flex; gap: 16px; font: 0.64rem var(--f-data); color: var(--muted); white-space: nowrap; }
+.key svg { width: 9px; height: 9px; vertical-align: -1px; margin-right: 5px; fill: var(--cyan); }
+.wans { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.wan { border: 1px solid var(--line); background: var(--panel); padding: 8px 11px 6px; position: relative; min-width: 0; }
+.wan::before { content: ""; position: absolute; left: -1px; right: -1px; top: -1px; height: 2px; background: var(--green); opacity: .85; }
+.wan.backup::before { background: var(--muted); } .wan.warn::before { background: var(--amber); } .wan.crit::before { background: var(--red); box-shadow: 0 0 12px var(--red); }
+.wan .t { display: flex; justify-content: space-between; gap: 8px; font-size: 0.82rem; }
+.wan .t span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wan .t span + span { font: 0.66rem/1.9 var(--f-data); color: var(--muted); white-space: nowrap; }
+.wan.crit .t span + span { color: var(--red); } .wan.warn .t span + span { color: var(--amber); }
+.wan .r { font: 500 1.3rem/1.25 var(--f-data); white-space: nowrap; } .wan .r small { font-size: 0.72rem; color: var(--muted); margin-left: 8px; }
+.wan canvas { width: 100%; height: 26px; display: block; margin: 2px 0 3px; }
+.wan .m { font: 0.68rem var(--f-data); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trace canvas { width: 100%; height: 104px; display: block; }
+.legend { display: flex; gap: 18px; justify-content: center; font: 0.66rem var(--f-data); color: var(--muted); margin-top: 3px; }
+.legend i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 6px; }
+
+/* hostile traffic */
+#map { width: 100%; height: 128px; display: block; margin: -2px 0 6px; }
+.lead { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.lead .big { color: var(--text); } .lead p { margin: 4px 0 0; font-size: 0.78rem; color: var(--muted); }
+#hours { width: 156px; height: 56px; display: block; flex: none; }
+.bar { display: grid; grid-template-columns: 104px minmax(0, 1fr) 42px; gap: 9px; align-items: center; font-size: 0.8rem; padding: 1.5px 0; color: var(--muted); }
+.bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar i { display: block; height: 7px; border-radius: 0 3px 3px 0; background: var(--hostile); opacity: .8; min-width: 2px; transition: width .9s cubic-bezier(.2,.8,.2,1); }
+.bar b { font: 500 0.78rem var(--f-data); text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.src { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; font-size: 0.78rem; padding: 1.5px 0; }
+.src span { font: 0.76rem/1.55 var(--f-data); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .src b { font: 0.72rem/1.65 var(--f-data); color: var(--muted); }
+
+/* alerts */
+.alerts { display: grid; gap: 7px; }
+.alert { position: relative; padding: 6px 10px 7px 13px; border: 1px solid var(--line); background: rgba(5,20,30,.45); }
+.alert::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 3px; background: var(--muted); }
+.alert.warn { border-color: rgba(255,181,71,.35); } .alert.warn::before { background: var(--amber); }
+.alert.crit { border-color: rgba(255,90,82,.55); background: rgba(60,10,10,.35); } .alert.crit::before { background: var(--red); box-shadow: 0 0 12px var(--red); }
+.alert .t { display: grid; grid-template-columns: 13px minmax(0, 1fr) auto; gap: 7px; font-size: 0.88rem; line-height: 1.3; align-items: baseline; }
+.alert .t b { font-weight: 500; } .alert .t i { font-style: normal; font-size: 0.7rem; color: var(--muted); }
+.alert.warn .t i { color: var(--amber); } .alert.crit .t i { color: var(--red); }
+.alert .t time, .past time { font: 0.7rem var(--f-data); color: var(--muted); white-space: nowrap; }
+.alert p { margin: 2px 0 0 20px; font-size: 0.76rem; line-height: 1.35; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.alert.old { opacity: .75; }
+.clear { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 12px; align-items: center; padding: 4px 0 6px; }
+.clear svg { width: 46px; height: 46px; } .clear b { display: block; font-weight: 500; font-size: 1.05rem; color: var(--green); } .clear span { font-size: 0.78rem; color: var(--muted); }
+.past { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; font-size: 0.8rem; color: var(--muted); padding: 1px 0; }
+.past span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 0.8rem; }
+.list li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; } .list .t { font: 0.72rem var(--f-data); color: var(--muted); padding-top: 1px; }
+.list li span + span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+
+.tip { position: fixed; z-index: 7; pointer-events: none; padding: 7px 10px; background: rgba(2,10,16,.95); border: 1px solid var(--line-hot);
+  font: 0.74rem/1.5 var(--f-data); color: var(--muted); max-width: 300px; box-shadow: 0 0 24px rgba(0,0,0,.6); }
+.tip b { color: var(--text); font-weight: 500; display: block; }
+footer.foot { grid-column: 1 / -1; display: grid; gap: 4px; position: relative; padding-top: 6px; }
+footer.foot::before { top: 0; }
+.ticker { overflow: hidden; white-space: nowrap; font: 0.74rem var(--f-data); color: var(--cyan);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+.ticker span { display: inline-block; padding-left: 100%; }
+.meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font: 0.66rem var(--f-data); color: var(--muted); }
+.gate { position: fixed; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 32px)); text-align: center;
+  display: grid; gap: 12px; padding: 22px; font: 0.9rem var(--f-data); background: rgba(2, 10, 16, 0.92); border: 1px solid var(--line-hot); box-shadow: 0 0 40px rgba(110,214,255,.2); }
+.gate .brand { justify-content: center; font-size: 1.5rem; }
+
+@media (prefers-reduced-motion: reduce) { .ticker span { padding-left: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ticker span { animation: tick var(--dur, 60s) linear infinite; }
+  @keyframes tick { to { transform: translateX(-100%); } }
+  .panel.crit { animation: alarm 1.4s ease-in-out infinite; } .panel.warn { animation: alarm 2.8s ease-in-out infinite; }
+  @keyframes alarm { 50% { box-shadow: 0 0 18px rgba(255,181,71,.16) inset; } }
+  .alert.fresh { animation: arrive 1.1s cubic-bezier(.2,.8,.2,1) both; }
+  .alert.fresh::after { content: ""; position: absolute; top: 0; bottom: 0; width: 60px; background: linear-gradient(90deg, transparent, rgba(220,245,255,.35), transparent); animation: glint 1.1s ease-out both; }
+  @keyframes arrive { from { opacity: 0; transform: translateX(26px); filter: blur(4px); } }
+  @keyframes glint { from { left: 0; } to { left: 100%; opacity: 0; } }
+  .clear .spin { transform-box: fill-box; transform-origin: 50% 50%; animation: rot 14s linear infinite; } .lamp.bad { animation: blink 1s ease-in-out infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } } @keyframes blink { 50% { opacity: .35; } }
+  .booted .panel, .booted .clock, .booted .net, .booted .wan, .booted .trace { animation: rise .7s cubic-bezier(.2,.8,.2,1) both; }
+  .booted .col.l .panel { animation-name: fromleft; } .booted .col.r .panel { animation-name: fromright; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.98); filter: blur(4px); } }
+  @keyframes fromleft { from { opacity: 0; transform: translateX(-24px); filter: blur(4px); } }
+  @keyframes fromright { from { opacity: 0; transform: translateX(24px); filter: blur(4px); } }
+}
+@media (max-width: 999px) {
+  body { overflow: auto; padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+  .hud { position: relative; left: auto; top: auto; width: auto; height: auto; min-height: 100%; transform: none; padding: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 12px; }
+  .col { gap: 12px; } .col > .panel, .col > .panel.grow { display: block; flex: none; }
+  .panel .body { overflow: visible; } .panel .body.more { -webkit-mask-image: none; mask-image: none; }
+  header.bar { order: -4; } .center { order: -3; display: block; } .center > * + * { margin-top: 12px; } .col.alerts-col { order: -2; } .col.hostile-col { order: -1; }
+  .clock { flex-direction: column; align-items: center; gap: 6px; } .clock .time { font-size: clamp(2.4rem, 11vw, 3rem); }
+  .net { height: 520px; } .wans { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .wan .r small { margin-left: 5px; }
+  .key { gap: 10px; bottom: -4px; } .corner.bl, .corner.br { bottom: 24px; } .corner .big { font-size: 1.35rem; } .corner .big.sm { font-size: 1.1rem; }
+  #hours { width: 130px; }
+}
+</style>
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="scan" aria-hidden="true"></div>
+
+<div id="app" class="hud">
+  <header class="bar">
+    <div class="brand"><span class="dot" id="dot"></span><span class="brand-name">HEARTH</span><small id="where">Network</small></div>
+    <div class="chips"><span class="chips" id="chips"></span><a class="chip" id="house" hidden>House display</a></div>
+  </header>
+
+  <div class="col l">
+    <section class="panel" id="p-home"><h2>Home services <span id="home-n"></span></h2><div class="body" id="home"></div></section>
+    <section class="panel" id="p-wifi"><h2>Wi-Fi <span id="wifi-n"></span></h2><div class="body" id="wifi"></div></section>
+    <section class="panel grow" id="p-apps"><h2>UniFi apps and VPN</h2><div class="body" id="apps"></div></section>
+  </div>
+
+  <div class="center">
+    <div class="clock"><div class="time" id="time">--:--</div><div class="date" id="date"></div></div>
+    <div class="net" id="netbox">
+      <canvas id="net" role="img" aria-label="Live map of the network"></canvas>
+      <div class="corner tl"><div class="big"><span id="down">--</span><small>Mbps</small></div><div class="k">Download</div></div>
+      <div class="corner tr"><div class="big"><span id="upl">--</span><small>Mbps</small></div><div class="k">Upload</div></div>
+      <div class="corner bl"><div class="big sm" id="cl-n">--</div><div class="k" id="cl-k"></div></div>
+      <div class="corner br"><div class="big sm" id="gw-n">--</div><div class="k" id="gw-k"></div></div>
+      <div class="key" aria-hidden="true">
+        <span><svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>Switch</span><span><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="5"/></svg>Access point</span>
+        <span><svg viewBox="0 0 10 10"><path d="M5 0 10 5 5 10 0 5z"/></svg>Power</span><span><svg viewBox="0 0 10 10"><path d="M5 0 10 9H0z"/></svg>Bridge</span><span>Dashed: wireless</span></div>
+    </div>
+    <div class="wans" id="wans"></div>
+    <div class="trace"><canvas id="trace" role="img" aria-label="Internet traffic, last 24 hours"></canvas>
+      <div class="legend"><span><i style="background:var(--cyan)"></i>Download</span><span><i style="background:var(--violet)"></i>Upload</span><span>All uplinks, last 24 hours</span></div></div>
+  </div>
+
+  <div class="col r hostile-col">
+    <section class="panel" id="p-hostile"><h2>Hostile traffic <span id="h-src"></span></h2>
+      <canvas id="map" role="img" aria-label="Where stopped connection attempts come from"></canvas>
+      <div class="lead"><div><div class="big" id="h-day">--</div><p id="h-sub">attempts stopped in 24 hours</p></div><canvas id="hours" role="img" aria-label="Attempts per hour"></canvas></div>
+      <div class="body" id="hostile"></div></section>
+    <section class="panel grow" id="p-power"><h2>Switches and power</h2><div class="body" id="power"></div></section>
+  </div>
+
+  <div class="col r alerts-col">
+    <section class="panel" id="p-alerts"><h2>Alerts <span id="a-n"></span></h2><div class="body" id="alerts"></div></section>
+    <section class="panel" id="p-updates"><h2>Updates waiting <span id="u-n"></span></h2><div class="body" id="updates"></div></section>
+    <section class="panel grow" id="p-events"><h2>Network log</h2><div class="body" id="events"></div></section>
+  </div>
+
+  <footer class="foot">
+    <div class="ticker" id="ticker"><span id="ticker-text">Connecting to the network…</span></div>
+    <div class="meta"><span id="fresh">Waiting for data…</span><span id="credit"></span></div>
+  </footer>
+</div>
+
+<div id="gate" class="gate" hidden><div class="brand"><span class="dot"></span><span class="brand-name">HEARTH</span></div><div id="gate-msg">Connecting…</div></div>
+<div id="tip" class="tip" hidden></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var row = function (k, v, cls) { return '<div class="row"><span class="k">' + k + '</span><b class="' + (cls || "") + '">' + esc(v) + "</b></div>"; };
+  var none = function (t) { return '<div class="none">' + esc(t) + "</div>"; };
+  var level = function (el, lvl) { if (!el.classList.contains(lvl || "-")) { el.classList.remove("warn", "crit"); if (lvl) el.classList.add(lvl); } };
+  var put = function (el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } };   // untouched markup keeps its animations
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var MONO = "IBM Plex Mono, ui-monospace, monospace", HUD = "Chakra Petch, system-ui, sans-serif";
+  var C = { cyan: "110,214,255", red: "255,90,82", amber: "255,181,71", green: "95,240,176", muted: "126,164,182", violet: "169,139,255", hot: "255,138,76", text: "220,245,255" };
+  var clockOf = function (t) { return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
+  var whenOf = function (t) { return Date.now() / 1000 - t < 43200 ? clockOf(t) : new Date(t * 1000).toLocaleDateString([], { weekday: "short" }) + " " + new Date(t * 1000).getHours() + "h"; };
+  var lasting = function (s) { s = Math.max(0, s); return s < 90 ? Math.round(s) + " s" : s < 5400 ? Math.round(s / 60) + " min" : s < 129600 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days"; };
+  var mbps = function (bps) { var m = (bps || 0) / 1e6; return m >= 100 ? m.toFixed(0) : m >= 0.95 || m === 0 ? m.toFixed(1) : m.toFixed(2); };
+  var count = function (n, one, many) { return Number(n || 0).toLocaleString("en-US") + " " + (n === 1 ? one : many); };
+
+  // ---------- stage and canvases (as on the house display) ----------
+  var stacked = window.matchMedia ? matchMedia("(max-width: 999px)") : { matches: false }, stageScale = 1;
+  function fit(c, unscaled) {
+    var w = c.clientWidth, h = c.clientHeight, d = Math.min(window.devicePixelRatio || 1, 2) * (unscaled ? 1 : Math.max(stageScale, .5));
+    if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+    var ctx = c.getContext("2d"); ctx.setTransform(d, 0, 0, d, 0, 0); return [ctx, w, h];
+  }
+  function markOverflow() { document.querySelectorAll(".panel .body").forEach(function (b) { b.classList.toggle("more", b.scrollHeight > b.clientHeight + 2); }); }
+  var glows = {};                                       // soft light, drawn once per color (canvas shadows are slow)
+  function glow(ctx, rgb, x, y, r, a) {
+    var g = glows[rgb];
+    if (!g) { g = glows[rgb] = document.createElement("canvas"); g.width = g.height = 64; var q = g.getContext("2d"), gr = q.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gr.addColorStop(0, "rgba(" + rgb + ",.9)"); gr.addColorStop(.25, "rgba(" + rgb + ",.35)"); gr.addColorStop(1, "rgba(" + rgb + ",0)"); q.fillStyle = gr; q.fillRect(0, 0, 64, 64); }
+    ctx.globalAlpha = a == null ? 1 : Math.max(0, a); ctx.drawImage(g, x - r, y - r, 2 * r, 2 * r); ctx.globalAlpha = 1;
+  }
+
+  var parts = [];
+  for (var i = 0; i < 70; i++) parts.push({ x: Math.random(), y: Math.random(), vx: (Math.random() - .5) * .00012, vy: (Math.random() - .5) * .00012, r: Math.random() * 1.4 + .3 });
+  var mood = C.cyan;                                    // the background light follows the state of the network
+  function drawBg(t) {
+    var f = fit($("bg"), true), ctx = f[0], w = f[1], h = f[2];
+    ctx.clearRect(0, 0, w, h);
+    var g = ctx.createRadialGradient(w / 2, h * .42, 0, w / 2, h * .42, Math.max(w, h) * .6);
+    g.addColorStop(0, mood === C.cyan ? "rgba(40,140,200,.16)" : "rgba(" + mood + ",.11)"); g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(110,214,255,.045)"; ctx.lineWidth = 1; ctx.beginPath();
+    for (var x = 0; x < w; x += 34) { ctx.moveTo(x + .5, 0); ctx.lineTo(x + .5, h); }
+    for (var y = 0; y < h; y += 34) { ctx.moveTo(0, y + .5); ctx.lineTo(w, y + .5); }
+    ctx.stroke();
+    parts.forEach(function (p) { p.x = (p.x + p.vx + 1) % 1; p.y = (p.y + p.vy + 1) % 1;
+      ctx.fillStyle = "rgba(110,214,255,.45)"; ctx.beginPath(); ctx.arc(p.x * w, p.y * h, p.r, 0, 7); ctx.fill(); });
+    for (var a = 0; a < parts.length; a++) for (var b = a + 1; b < parts.length; b++) {
+      var dx = (parts[a].x - parts[b].x) * w, dy = (parts[a].y - parts[b].y) * h, d2 = dx * dx + dy * dy;
+      if (d2 < 9000) { ctx.strokeStyle = "rgba(110,214,255," + (0.08 * (1 - d2 / 9000)).toFixed(3) + ")"; ctx.beginPath(); ctx.moveTo(parts[a].x * w, parts[a].y * h); ctx.lineTo(parts[b].x * w, parts[b].y * h); ctx.stroke(); }
+    }
+    var sy = (t / 9000 % 1) * h, sg = ctx.createLinearGradient(0, sy - 60, 0, sy);
+    sg.addColorStop(0, "rgba(110,214,255,0)"); sg.addColorStop(1, "rgba(110,214,255,.07)"); ctx.fillStyle = sg; ctx.fillRect(0, sy - 60, w, 60);
+  }
+
+  // ---------- the network ----------
+  // The gateway is the core. Internet connections come in from above; below it hangs the house, laid out as
+  // it is wired. Dots on the lines are real traffic: more and faster ones for more of it, none when a line is idle.
+  var net = { nodes: [], by: {}, wans: [], key: "", hover: null, tour: null, tourAt: 0, up: 0, total: 0, cpu: 0 };
+  var DOWN = { offline: 1, isolated: 1 };
+  function layout(s) {
+    net.wans = s.wans || [];
+    var by = {}, gw = null;
+    (s.nodes || []).forEach(function (n) { var o = net.by[n.id] || { seen: performance.now() }; Object.keys(o).forEach(function (k) { if (!(k in n) && "kids,depth,a,seen,x,y".indexOf(k) < 0) delete o[k]; });
+      Object.assign(o, n); o.kids = []; by[n.id] = o; if (n.kind === "gateway") gw = o; });
+    net.by = by; net.gw = gw; net.nodes = Object.keys(by).map(function (k) { return by[k]; });
+    net.total = net.nodes.length; net.up = net.nodes.filter(function (n) { return !DOWN[n.state]; }).length;
+    net.cpu = (s.gateway || {}).cpu || 0;
+    if (!gw) return;
+    net.nodes.forEach(function (n) { if (n === gw) return; var p = by[n.up]; if (!p || p === n) p = gw; n.parent = p; p.kids.push(n); });
+    var leaves = function (n, d) { n.depth = d; if (d > 14) return 1; n.kids.sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+      return n.w = n.kids.length ? n.kids.reduce(function (t, k) { return t + leaves(k, d + 1); }, 0) : 1; };
+    var total = leaves(gw, 0), span = function (n, from, to) { n.a = (from + to) / 2; var at = from; n.kids.forEach(function (k) { var part = (to - from) * k.w / n.w; span(k, at, at + part); at += part; }); };
+    if (total) span(gw, 189, -9);                       // degrees, clockwise on screen from the left, through the bottom, to the right
+  }
+  var REACH = [0, .30, .50, .67, .80, .90, .97, 1.03, 1.08];
+  function place(w, h) {
+    var cx = w / 2, cy = h * .40, rx = w * .475, ry = h * .50;
+    net.cx = cx; net.cy = cy;
+    net.nodes.forEach(function (n) { if (n === net.gw) { n.x = cx; n.y = cy; return; }
+      var r = REACH[Math.min(n.depth, 8)], a = n.a * Math.PI / 180; n.x = cx + Math.cos(a) * rx * r * .93; n.y = cy + Math.sin(a) * ry * r; });
+    net.wans.forEach(function (u, i) { var k = net.wans.length, a = (-90 + (k > 1 ? (i / (k - 1) - .5) * 112 : 0)) * Math.PI / 180;
+      u.x = cx + Math.cos(a) * w * .34; u.y = cy + Math.sin(a) * h * .315; });
+  }
+  function shape(ctx, kind, x, y, r) {
+    ctx.beginPath();
+    if (kind === "switch") ctx.rect(x - r * .9, y - r * .9, r * 1.8, r * 1.8);
+    else if (kind === "power") { ctx.moveTo(x, y - r * 1.2); ctx.lineTo(x + r * 1.2, y); ctx.lineTo(x, y + r * 1.2); ctx.lineTo(x - r * 1.2, y); ctx.closePath(); }
+    else if (kind === "bridge" || kind === "cell") { ctx.moveTo(x, y - r * 1.2); ctx.lineTo(x + r * 1.15, y + r * .85); ctx.lineTo(x - r * 1.15, y + r * .85); ctx.closePath(); }
+    else ctx.arc(x, y, r, 0, 7);
+  }
+  var hash = function (s) { var v = 0; for (var i = 0; i < s.length; i++) v = (v * 31 + s.charCodeAt(i)) % 997; return v / 997; };
+  function packets(ctx, x1, y1, x2, y2, bps, t, seed, rgb) {
+    if (reduce || !(bps > 2000)) return;
+    var power = Math.log(bps / 1000) / Math.LN10, n = Math.min(6, Math.max(1, Math.round(power * 1.1))), speed = .00012 + power * .00009;
+    for (var i = 0; i < n; i++) { var p = (t * speed + seed + i / n) % 1, x = x1 + (x2 - x1) * p, y = y1 + (y2 - y1) * p, a = Math.sin(p * Math.PI);
+      glow(ctx, rgb, x, y, 4 + power * .9, .85 * a); ctx.fillStyle = "rgba(235,250,255," + (.95 * a).toFixed(2) + ")"; ctx.beginPath(); ctx.arc(x, y, 1.1 + power * .12, 0, 7); ctx.fill(); }
+  }
+  function facts(n) {
+    var out = [];
+    if (DOWN[n.state]) out.push("Offline" + (n.since ? " since " + whenOf(n.since) : ""));
+    else if (n.state !== "online") out.push({ missed: "Not reporting", updating: "Updating", provisioning: "Applying settings" }[n.state] || n.state);
+    if (n.clients && n.kind !== "gateway") out.push(count(n.clients, "client", "clients"));
+    if (n.down + n.upl > 1000) out.push(mbps(n.down) + " down, " + mbps(n.upl) + " up Mbps");
+    if (n.load) out.push(n.load[0] + " W of " + n.load[1].toLocaleString("en-US") + " W"); else if (n.poe) out.push("PoE " + n.poe[0] + " W of " + n.poe[1] + " W");
+    if (n.temp) out.push(n.temp + " °C");
+    if (n.link) out.push((n.link >= 1000 ? n.link / 1000 + " Gbps" : n.link + " Mbps") + " link"); else if (n.air) out.push("Wireless link");
+    return out;
+  }
+  function callout(ctx, n, w, h, a, title, lines) {
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.font = "500 14px " + HUD; var tw = ctx.measureText(title).width; ctx.font = "11px " + MONO;
+    lines.forEach(function (l) { tw = Math.max(tw, ctx.measureText(l).width); });
+    var bw = tw + 22, bh = 27 + lines.length * 15, out = n.x > w / 2 ? 1 : -1, keep = w < 560 ? 52 : 70;
+    var spots = [[out, -bh - 14], [out, 14], [-out, 14], [-out, -bh - 14], [0, 18], [0, -bh - 18]].map(function (o) { return [n.x + (o[0] ? o[0] * 24 - (o[0] < 0 ? bw : 0) : -bw / 2), n.y + o[1]]; });
+    var free = spots.filter(function (b) { var dx = Math.max(b[0] - net.cx, 0, net.cx - b[0] - bw), dy = Math.max(b[1] - net.cy, 0, net.cy - b[1] - bh);      // on the map and clear of the core
+      return b[0] >= 2 && b[0] + bw <= w - 2 && b[1] >= 2 && b[1] + bh <= h - 2 && Math.hypot(dx, dy) > keep; })[0] || spots[4];
+    var bx = Math.max(2, Math.min(w - bw - 2, free[0])), by = Math.max(2, Math.min(h - bh - 2, free[1]));
+    ctx.fillStyle = "rgba(2,10,16,.9)"; ctx.fillRect(bx, by, bw, bh); ctx.strokeStyle = "rgba(" + C.cyan + ",.55)"; ctx.lineWidth = 1; ctx.strokeRect(bx + .5, by + .5, bw - 1, bh - 1);
+    ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.lineTo(Math.max(bx, Math.min(bx + bw, n.x)), by > n.y ? by : by + bh); ctx.stroke();
+    ctx.textAlign = "left"; ctx.fillStyle = "rgb(" + C.text + ")"; ctx.font = "500 14px " + HUD; ctx.fillText(title, bx + 11, by + 18);
+    ctx.fillStyle = "rgb(" + C.muted + ")"; ctx.font = "11px " + MONO; lines.forEach(function (l, i) { ctx.fillText(l, bx + 11, by + 34 + i * 15); });
+    ctx.restore();
+  }
+  var wave = 0;
+  function drawNet(t) {
+    var f = fit($("net")), ctx = f[0], w = f[1], h = f[2], gw = net.gw;
+    ctx.clearRect(0, 0, w, h);
+    if (!gw) return;
+    place(w, h);
+    var small = w < 560, core = small ? 40 : 56, cx = net.cx, cy = net.cy, far = Math.max(w * .5, h * .62);
+    // range rings and the pulse that runs out from the gateway
+    ctx.save(); ctx.translate(cx, cy); ctx.lineWidth = 1;
+    [.5, .8, 1.03].forEach(function (r) { ctx.strokeStyle = "rgba(" + C.cyan + ",.07)"; ctx.beginPath(); ctx.ellipse(0, 0, w * .475 * r * .93, h * .5 * r, 0, -.18, Math.PI + .18); ctx.stroke(); });
+    wave = reduce ? 2 : (t % 5200) / 5200 * 1.5;
+    if (wave < 1.1) { ctx.strokeStyle = "rgba(" + mood + "," + (.28 * (1 - wave / 1.1)).toFixed(3) + ")"; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0, 0, w * .475 * wave * .93, h * .5 * wave, 0, 0, 7); ctx.stroke(); }
+    ctx.restore();
+    // who is being looked at: the pointer's choice, otherwise a slow tour of the devices
+    var online = net.nodes.filter(function (n) { return n !== gw && n.depth > 1; });
+    if (!net.hover && !reduce && online.length && t - net.tourAt > 5200) { net.tourAt = t; net.tour = online[Math.floor(Math.random() * online.length)].id; }
+    var focus = net.by[net.hover || net.tour], path = {};
+    for (var q = focus, guard = 0; q && guard++ < 16; q = q.parent) path[q.id] = 1;
+    // uplinks
+    net.wans.forEach(function (u, i) {
+      var ok = u.state === "online", rgb = !ok ? C.red : u.role === "backup" ? C.muted : C.cyan, ux = u.x, uy = u.y, dx = cx - ux, dy = cy - uy, len = Math.hypot(dx, dy), ex = cx - dx / len * (core + 9), ey = cy - dy / len * (core + 9);
+      var load = Math.min(1, Math.log(1 + (u.down + u.up) / 1e5) / 8);
+      ctx.strokeStyle = "rgba(" + rgb + "," + (.25 + load * .35) + ")"; ctx.lineWidth = ok ? 1.5 + load * 3 : 1; ctx.setLineDash(ok ? [] : [3, 6]); ctx.beginPath(); ctx.moveTo(ux, uy); ctx.lineTo(ex, ey); ctx.stroke(); ctx.setLineDash([]);
+      if (ok) { packets(ctx, ux, uy, ex, ey, u.down, t, i * .23, C.cyan); packets(ctx, ex, ey, ux, uy, u.up, t, i * .31, C.violet); }
+      var beat = ok || reduce ? 1 : .55 + .45 * Math.sin(t / 180);
+      glow(ctx, rgb, ux, uy, 22, .6 * beat); ctx.fillStyle = "rgba(" + rgb + "," + beat + ")"; ctx.beginPath(); ctx.arc(ux, uy, 5.5, 0, 7); ctx.fill();
+      ctx.strokeStyle = "rgba(" + rgb + ",.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(ux, uy, 11, t / 900 + i, t / 900 + i + 4.2); ctx.stroke();
+      ctx.textAlign = "center"; ctx.font = (small ? "11px " : "500 13px ") + HUD; ctx.fillStyle = ok ? "rgba(" + C.text + ",.9)" : "rgb(" + C.red + ")";
+      ctx.fillText(u.name.split(" - ")[0] + (ok ? "" : " down"), Math.max(50, Math.min(w - 50, ux)), uy - 18);
+    });
+    // links
+    net.nodes.forEach(function (n) {
+      if (n === gw || !n.parent) return;
+      var p = n.parent, dead = DOWN[n.state] || DOWN[p.state], dx = n.x - p.x, dy = n.y - p.y, len = Math.hypot(dx, dy) || 1, off = p === gw ? core + 7 : 6;
+      var x1 = p.x + dx / len * Math.min(off, len * .8), y1 = p.y + dy / len * Math.min(off, len * .8), lit = path[n.id];
+      ctx.strokeStyle = "rgba(" + (dead ? C.red : C.cyan) + "," + (lit ? .75 : dead ? .4 : .22) + ")"; ctx.lineWidth = lit ? 1.6 : n.link >= 10000 ? 2 : 1;
+      if (n.air) { ctx.setLineDash([4, 5]); ctx.lineDashOffset = reduce ? 0 : -t / 60; }
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(n.x, n.y); ctx.stroke(); ctx.setLineDash([]);
+      if (!dead) { packets(ctx, x1, y1, n.x, n.y, n.down, t, hash(n.id), C.cyan); packets(ctx, n.x, n.y, x1, y1, n.upl, t, hash(n.id + "u"), C.violet); }
+    });
+    // devices
+    net.nodes.forEach(function (n) {
+      if (n === gw) return;
+      var bad = DOWN[n.state], odd = !bad && n.state !== "online" || n.hot, rgb = bad ? C.red : odd ? C.amber : C.cyan, r = n.kind === "ap" ? 4 + Math.min(4, Math.sqrt(n.clients || 0)) : n.depth <= 2 && n.kids.length > 2 ? 6.5 : 4.2;
+      var reach = Math.hypot((n.x - cx) / (w * .475 * .93), (n.y - cy) / (h * .5)), hit = Math.max(0, 1 - Math.abs(wave - reach) * 9);      // lights up as the pulse passes
+      if (n.kind === "ap" && !bad && !reduce && n.clients) { var ph = (t / 2600 + hash(n.id)) % 1; ctx.strokeStyle = "rgba(" + C.cyan + "," + (.4 * (1 - ph)).toFixed(3) + ")"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(n.x, n.y, r + ph * 14, 0, 7); ctx.stroke(); }
+      glow(ctx, rgb, n.x, n.y, r * 3.4, bad ? .6 + .4 * Math.sin(t / 180) : .42 + hit * .58);
+      shape(ctx, n.kind, n.x, n.y, r); ctx.fillStyle = bad || odd ? "rgb(" + rgb + ")" : "rgba(" + (hit > .3 ? "235,250,255" : "150,226,255") + ",.95)"; ctx.fill();
+      if (bad && !reduce) { var pr = (t / 1100) % 1; ctx.strokeStyle = "rgba(" + C.red + "," + (1 - pr).toFixed(3) + ")"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(n.x, n.y, r + pr * 22, 0, 7); ctx.stroke(); }
+      if (n === focus) { ctx.strokeStyle = "rgba(" + C.text + ",.9)"; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(n.x, n.y, r + 6, t / 500, t / 500 + 1.9); ctx.stroke(); ctx.beginPath(); ctx.arc(n.x, n.y, r + 6, t / 500 + 3.14, t / 500 + 5.04); ctx.stroke(); }
+    });
+    // the core: the gateway's processor load as the bright arc, devices online in the middle
+    glow(ctx, mood, cx, cy, core * 2.1, .5 + (reduce ? 0 : .12 * Math.sin(t / 900)));
+    ctx.fillStyle = "rgba(2,10,16,.82)"; ctx.beginPath(); ctx.arc(cx, cy, core, 0, 7); ctx.fill();
+    ctx.save(); ctx.translate(cx, cy);
+    ctx.strokeStyle = "rgba(" + mood + ",.3)"; ctx.lineWidth = 1; ctx.setLineDash([1, 5]); ctx.lineDashOffset = t / 90; ctx.beginPath(); ctx.arc(0, 0, core + 7, 0, 7); ctx.stroke();
+    ctx.lineWidth = 4; ctx.setLineDash([26, 7, 4, 7]); ctx.lineDashOffset = -t / 45; ctx.strokeStyle = "rgba(" + mood + ",.2)"; ctx.beginPath(); ctx.arc(0, 0, core, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(" + C.cyan + ",.14)"; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(0, 0, core - 9, 0, 7); ctx.stroke();
+    ctx.strokeStyle = "rgb(" + (net.cpu >= 90 ? C.red : net.cpu >= 70 ? C.amber : mood) + ")"; ctx.lineCap = "round"; ctx.beginPath(); ctx.arc(0, 0, core - 9, -Math.PI / 2, -Math.PI / 2 + Math.max(.03, net.cpu / 100) * Math.PI * 2); ctx.stroke(); ctx.lineCap = "butt";
+    ctx.textAlign = "center"; ctx.fillStyle = net.up === net.total ? "rgb(" + C.text + ")" : "rgb(" + C.red + ")"; ctx.font = "500 " + (small ? 22 : 31) + "px " + MONO; ctx.fillText(net.up, 0, small ? 4 : 5);
+    ctx.fillStyle = "rgb(" + C.muted + ")"; ctx.font = (small ? 8 : 10) + "px " + MONO; ctx.fillText("of " + net.total + " online", 0, small ? 16 : 22); ctx.restore();
+    net.nodes.forEach(function (n) { if (n === gw || small || n.kids.length < 4 || DOWN[n.state] || n === focus) return;
+      ctx.font = "11px " + HUD; ctx.textAlign = "left"; ctx.fillStyle = "rgba(" + C.muted + ",.95)"; ctx.fillText(n.name, n.x - 7, n.y - 13); });
+    // names: always for what is down, plus the device being looked at
+    var named = 0;
+    net.nodes.forEach(function (n) { if (!DOWN[n.state] || n === focus || named++ > 8 || n.parent && DOWN[n.parent.state]) return;
+      ctx.font = "500 12px " + HUD; ctx.textAlign = n.x > w - 90 ? "right" : n.x < 90 ? "left" : "center"; ctx.fillStyle = "rgb(" + C.red + ")"; ctx.fillText(n.name, n.x, n.y + 22); });
+    if (focus) { var age = net.hover ? 1 : (t - net.tourAt) / 5200; callout(ctx, focus, w, h, net.hover ? 1 : Math.min(1, age * 9, (1 - age) * 9), focus.name, facts(focus)); }
+  }
+  function pick(e) {                                     // the pointer finds the nearest device within reach of a fingertip
+    var c = $("net"), b = c.getBoundingClientRect(), k = c.clientWidth / b.width, x = (e.clientX - b.left) * k, y = (e.clientY - b.top) * k, best = null, d = 26;
+    net.nodes.forEach(function (n) { if (n === net.gw || n.x == null) return; var q = Math.hypot(n.x - x, n.y - y); if (q < d) { d = q; best = n.id; } });
+    net.hover = best; c.style.cursor = best ? "pointer" : ""; if (reduce) still();
+  }
+  $("net").addEventListener("pointermove", pick); $("net").addEventListener("pointerdown", pick);
+  $("net").addEventListener("pointerleave", function (e) { leave(e, function () { net.hover = null; net.tourAt = 0; if (reduce) still(); }); });
+
+  // ---------- tooltips ----------
+  var tip = $("tip");
+  function showTip(e, html) { tip.innerHTML = html; tip.hidden = false; var b = tip.getBoundingClientRect();
+    tip.style.left = Math.max(6, Math.min(innerWidth - b.width - 6, e.clientX + 14)) + "px"; tip.style.top = Math.max(6, e.clientY - b.height - 12) + "px"; }
+  var leave = function (e, done) { if (e.pointerType === "touch") setTimeout(done, 3500); else done(); };      // a finger leaves at once: let it be read
+  function hoverable(id, fn) { var c = $(id), go = function (e) { var b = c.getBoundingClientRect(), k = c.clientWidth / b.width, html = fn((e.clientX - b.left) * k, (e.clientY - b.top) * k); if (html) showTip(e, html); else tip.hidden = true; };
+    c.addEventListener("pointermove", go); c.addEventListener("pointerdown", go); c.addEventListener("pointerleave", function (e) { leave(e, function () { fn(null); tip.hidden = true; }); }); }
+
+  // ---------- 24 h of internet traffic ----------
+  var trace = { rows: [], at: null };
+  function niceTop(v) { var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10)); return [1, 2, 5, 10].map(function (m) { return m * p; }).find(function (m) { return m >= v; }) || v; }
+  function drawTrace() {
+    var f = fit($("trace")), ctx = f[0], w = f[1], h = f[2] - 14, rows = trace.rows;
+    ctx.clearRect(0, 0, w, f[2]); ctx.font = "10px " + MONO;
+    if (rows.length < 2) { ctx.fillStyle = "rgba(" + C.muted + ",.8)"; ctx.textAlign = "left"; ctx.fillText("Waiting for the gateway's traffic history.", 8, h / 2); return; }
+    var t1 = Date.now() / 1000, t0 = t1 - 86400, X = function (t) { return (t - t0) / 86400 * w; }, top = niceTop(Math.max(1, Math.max.apply(null, rows.map(function (r) { return Math.max(r[1], r[2]); })) / 1000));
+    var Y = function (kbps) { return h - 1 - kbps / 1000 / top * (h - 12); };
+    ctx.strokeStyle = "rgba(110,214,255,.10)"; ctx.lineWidth = 1; [0, .5, 1].forEach(function (g) { var y = Math.round(h - 1 - g * (h - 12)) + .5; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); });
+    ctx.fillStyle = "rgba(" + C.muted + ",.9)"; ctx.textAlign = "center";
+    for (var d = new Date(t1 * 1000), k = 0; k < 26; k++) { var q = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() - k).getTime() / 1000, hr = new Date(q * 1000).getHours(); if (hr % 3 === 0 && X(q) > 24 && X(q) < w - 24) ctx.fillText(new Date(q * 1000).toLocaleTimeString([], { hour: "numeric" }), X(q), h + 12); }
+    var vis = rows.filter(function (r) { return r[0] >= t0; }), line = function (i) { ctx.beginPath(); vis.forEach(function (r, n) { n ? ctx.lineTo(X(r[0]), Y(r[i])) : ctx.moveTo(X(r[0]), Y(r[i])); }); };
+    if (!vis.length) return;
+    line(1); ctx.lineTo(X(vis[vis.length - 1][0]), h); ctx.lineTo(X(vis[0][0]), h); ctx.closePath(); var g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "rgba(110,214,255,.30)"); g.addColorStop(1, "rgba(110,214,255,.02)"); ctx.fillStyle = g; ctx.fill();
+    ctx.lineJoin = "round"; line(2); ctx.strokeStyle = "rgba(169,139,255,.95)"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.shadowColor = "#6ed6ff"; ctx.shadowBlur = 7; line(1); ctx.strokeStyle = "#6ed6ff"; ctx.lineWidth = 1.8; ctx.stroke(); ctx.shadowBlur = 0;
+    ctx.textAlign = "left"; ctx.fillStyle = "rgba(" + C.muted + ",1)"; ctx.fillText(top + " Mbps", 2, 9);
+    if (trace.at != null) { var r = vis.reduce(function (b, x) { return Math.abs(X(x[0]) - trace.at) < Math.abs(X(b[0]) - trace.at) ? x : b; }); ctx.strokeStyle = "rgba(" + C.text + ",.5)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(r[0]), 0); ctx.lineTo(X(r[0]), h); ctx.stroke();
+      [[1, C.cyan], [2, C.violet]].forEach(function (s) { ctx.fillStyle = "rgb(" + s[1] + ")"; ctx.beginPath(); ctx.arc(X(r[0]), Y(r[s[0]]), 4, 0, 7); ctx.fill(); }); return r; }
+  }
+  hoverable("trace", function (x) { trace.at = x; var r = drawTrace(); return x != null && r ? "<b>" + clockOf(r[0]) + "</b>" + mbps(r[1] * 1000) + " Mbps down<br>" + mbps(r[2] * 1000) + " Mbps up" : ""; });
+
+  // ---------- attempts per hour ----------
+  var hours = { rows: [], normal: 0, at: -1 };
+  function drawHours() {
+    var f = fit($("hours")), ctx = f[0], w = f[1], h = f[2], n = hours.rows.length; ctx.clearRect(0, 0, w, h); if (!n) return;
+    var top = Math.max.apply(null, hours.rows.concat(10, hours.normal)), bw = (w + 1.5) / n;
+    hours.rows.forEach(function (v, i) { var bh = v ? Math.max(2, v / top * (h - 4)) : 0; ctx.fillStyle = "rgba(" + C.hot + "," + (i === hours.at ? 1 : i === n - 1 ? .95 : .5) + ")"; ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(i * bw, h - bh, bw - 1.5, bh, [2, 2, 0, 0]); else ctx.rect(i * bw, h - bh, bw - 1.5, bh); ctx.fill(); });
+  }
+  hoverable("hours", function (x) { var n = hours.rows.length; hours.at = x == null ? -1 : Math.min(n - 1, Math.floor(x / $("hours").clientWidth * n)); drawHours(); if (hours.at < 0) return "";
+    var ago = n - 1 - hours.at; return "<b>" + count(hours.rows[hours.at], "attempt", "attempts") + "</b>" + (ago ? ago + " to " + (ago + 1) + " hours ago" : "Past 60 minutes") + "<br>Normal hour: " + hours.normal; });
+
+  // ---------- world map: the house in the middle, attempts arriving from both sides ----------
+  var LAND = "AAABgG+P//8AAAAAIADgAAAAAAADAAAAf/8AAAACAB/wAAAAAAAD/I/AP/4AAAAEG///8PAAAf+/PvJ4D/wAAfwA2//////v4f////4eH8AAB/8f+///////AP////4cHwHAD33////////+A////+BgDgAAPn////////+8AdD//8ByAAAAPn///////9SAAIAf//B+AAACFv///////gOAAAAP//7/gAANE////////gMAAAAH////gAALP////////wAAAAAB///4YAAB/////////0AAAAAD///8IAAB///3/////gAAAAAD///4AAAB6+Hv/////AAAAAAD///wAAAPlORj////8AAAAAAD///AAAAPEp/3////IIAAAAAB///AAAAGcB//////sQAAAAAA//+AAAAH8AP/////CgAAAAAAf/8AAAAP/MP/////iAAAAAAAH8EAAAAP///v////gAAAAAAAD4GAAAAf///1////AAAAAAAAF4AAAAA///36H//+gAAAAAAAA4CAAAB///7/D/f4AAAAAAAAA8gQAAB///7+B8fQAAAAAAAAAPgAAAB///94B4PggAAAAAAAAB4AAAB////wAwHwgAAAAAAAAAYAAAB///+AAwFwAAAAAAAAAAKvAAAf///wAQEAAAAAAAAAAAB/gAAf///wAICAIAAAAAAAAAB/4AAAD//gAAKCAAAAAAAAAAB/8AAAD//AAAHOAAAAAAAAAAD/+AAAD/+AAACOBAAAAAAAAAD//wAAD/8AAABGt4AAAAAAAAD//8AAB/8AAAAAAfgAAAAAAAD//8AAB/8AAAAEAaAAAAAAAAB//4AAB/8AAAAAAAAAAAAAAAB//4AAB/8QAAAADgAAAAAAAAA//wAAB/8QAAAAPkAAAAAAAAAP/wAAB/4wAAAAf8AAAAAAAAAP/wAAB/wgAAAB//AAAAAAAAAP/AAAA/xgAAAD//AAAAAAAAAP+AAAA/gAAAAD//gAAAAAAAAP+AAAA/gAAAAD//gAAAAAAAAf8AAAAfAAAAAD//gAAAAAAAAf4AAAAeAAAAADw/gAAAAAAAAfgAAAAAAAAAAAAPAEAAAAAAAfgAAAAAAAAAAAAGACAAAAAAA+AAAAAAAAAAAAAAACAAAAAAA8AAAAAAAAAAAAACAIAAAAAAA4AAAAAAAAAAAAAAAQAAAAAAA8AAAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAAAA4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", COLS = 144, ROWS = 56, TOP = 78, STEP = 2.5;
+  var CC = {}; "AD|Andorra|1.5|42.5;AE|United Arab Emirates|54.5|23.5;AF|Afghanistan|66.5|34.2;AL|Albania|20.1|40.7;AM|Armenia|44.8|40.5;AO|Angola|18|-12.2;AQ|Antarctica|35.9|-79.8;AR|Argentina|-64.2|-33.5;AT|Austria|14.1|47.5;AU|Australia|134|-24.1;AZ|Azerbaijan|47.2|40.4;BA|Bosnia and Herz.|18.1|44.1;BB|Barbados|-59.5|13.2;BD|Bangladesh|89.7|24.2;BE|Belgium|4.8|50.8;BF|Burkina Faso|-1.4|12.7;BG|Bulgaria|25.2|42.5;BH|Bahrain|50.5|26;BI|Burundi|29.9|-3.3;BJ|Benin|2.4|10.3;BN|Brunei|114.6|4.4;BO|Bolivia|-64.6|-16.7;BR|Brazil|-49.6|-12.1;BS|Bahamas|-77.1|26.4;BT|Bhutan|90|27.5;BW|Botswana|24.2|-22.1;BY|Belarus|28.4|53.8;BZ|Belize|-88.7|17.2;CA|Canada|-101.9|60.3;CD|Dem. Rep. Congo|23.5|-1.9;CF|Central African Rep.|20.9|7;CG|Congo|15.9|0.1;CH|Switzerland|7.5|46.7;CI|Côte d'Ivoire|-5.6|7.5;CL|Chile|-72.3|-38.2;CM|Cameroon|12.5|4.6;CN|China|106.3|32.5;CO|Colombia|-73.2|3.4;CR|Costa Rica|-84.1|10.1;CU|Cuba|-78|21.3;CY|Cyprus|33.1|34.9;CZ|Czechia|15.4|49.9;DE|Germany|9.7|51;DJ|Djibouti|42.5|12;DK|Denmark|9|56;DO|Dominican Rep.|-70.7|19.1;DZ|Algeria|2.8|27.4;EC|Ecuador|-78.2|-1.3;EE|Estonia|25.9|58.7;EG|Egypt|29.4|26.2;EH|W. Sahara|-12.6|24;ER|Eritrea|38.3|15.8;ES|Spain|-3.5|40.1;ET|Ethiopia|39.1|8;FI|Finland|27.3|63.3;FJ|Fiji|178|-17.8;FK|Falkland Is.|-58.7|-51.6;FR|France|2.6|46.7;GA|Gabon|11.8|-0.4;GB|United Kingdom|-2.1|54.4;GE|Georgia|43.7|41.9;GH|Ghana|-1|7.7;GL|Greenland|-39.3|74.3;GM|Gambia|-15|13.6;GN|Guinea|-10|10.6;GQ|Eq. Guinea|9|2.3;GR|Greece|21.7|39.5;GT|Guatemala|-90.5|15;GW|Guinea-Bissau|-14.5|12.2;GY|Guyana|-58.9|5.1;HK|Hong Kong|114.2|22.3;HN|Honduras|-86.9|14.8;HR|Croatia|16.4|45.8;HT|Haiti|-72.2|19.3;HU|Hungary|19.4|47.1;ID|Indonesia|101.9|-1;IE|Ireland|-7.8|53.1;IL|Israel|34.8|30.9;IN|India|79.4|22.7;IQ|Iraq|43.3|33.1;IR|Iran|54.9|32.2;IS|Iceland|-18.7|64.8;IT|Italy|11.1|44.7;JM|Jamaica|-77.3|18.1;JO|Jordan|36.4|30.8;JP|Japan|138.4|36.1;KE|Kenya|37.9|0.5;KG|Kyrgyzstan|74.5|41.7;KH|Cambodia|104.5|12.6;KP|North Korea|126.4|39.9;KR|South Korea|128.1|36.4;KW|Kuwait|47.3|29.4;KZ|Kazakhstan|68.7|49.1;LA|Laos|102.5|19.4;LB|Lebanon|36|34.1;LI|Liechtenstein|9.5|47.2;LK|Sri Lanka|80.7|7.6;LR|Liberia|-9.5|6.4;LS|Lesotho|28.2|-29.5;LT|Lithuania|24.1|55.1;LU|Luxembourg|6.1|49.7;LV|Latvia|25.5|57.1;LY|Libya|18|26.6;MA|Morocco|-7.2|31.7;MC|Monaco|7.4|43.7;MD|Moldova|28.5|47.4;ME|Montenegro|19.1|42.8;MG|Madagascar|46.7|-18.6;MK|North Macedonia|21.6|41.6;ML|Mali|-2|18.7;MM|Myanmar|95.8|21.6;MN|Mongolia|104.2|46;MO|Macao|113.5|22.2;MR|Mauritania|-9.7|19.6;MT|Malta|14.4|35.9;MU|Mauritius|57.6|-20.3;MV|Maldives|73.5|3.2;MW|Malawi|33.6|-13.4;MX|Mexico|-102.3|23.9;MY|Malaysia|113.8|2.5;MZ|Mozambique|37.8|-13.9;NA|Namibia|17.1|-20.6;NC|New Caledonia|165.1|-21.1;NE|Niger|9.5|17.4;NG|Nigeria|7.5|9.4;NI|Nicaragua|-85.1|12.7;NL|Netherlands|5.6|52.4;NO|Norway|9.7|61.4;NP|Nepal|83.6|28.3;NZ|New Zealand|172.8|-39.8;OM|Oman|57.3|22.1;PA|Panama|-80.4|8.7;PE|Peru|-72.9|-13;PG|Papua New Guinea|143.9|-5.7;PH|Philippines|122.5|11.2;PK|Pakistan|68.5|29.3;PL|Poland|19.5|52;PR|Puerto Rico|-66.5|18.2;PS|Palestine|35.3|32;PT|Portugal|-8.3|39.6;PY|Paraguay|-60.1|-21.7;QA|Qatar|51.1|25.2;RO|Romania|25|45.7;RS|Serbia|20.8|44.2;RU|Russia|44.7|58.2;RW|Rwanda|30.1|-1.9;SA|Saudi Arabia|44.7|23.8;SB|Solomon Is.|159.2|-8;SC|Seychelles|55.5|-4.7;SD|Sudan|29.3|16.3;SE|Sweden|19|65.9;SG|Singapore|103.8|1.4;SI|Slovenia|14.9|46.1;SK|Slovakia|19|48.7;SL|Sierra Leone|-11.8|8.6;SN|Senegal|-14.8|15.1;SO|Somalia|45.2|3.6;SR|Suriname|-55.9|4.1;SS|S. Sudan|30.4|7.2;SV|El Salvador|-88.9|13.7;SY|Syria|38.3|35;SZ|eSwatini|31.5|-26.5;TD|Chad|18.6|15.1;TF|Fr. S. Antarctic Lands|69.1|-49.3;TG|Togo|1.1|8.8;TH|Thailand|101.1|15.5;TJ|Tajikistan|72.6|38.2;TL|Timor-Leste|125.9|-8.8;TM|Turkmenistan|58.7|39.9;TN|Tunisia|9|33.7;TR|Turkey|34.5|39.3;TT|Trinidad and Tobago|-60.9|11;TW|Taiwan|120.9|23.7;TZ|Tanzania|35|-6.1;UA|Ukraine|32.1|49.7;UG|Uganda|32.9|2;US|United States|-97.5|39.5;UY|Uruguay|-56|-33;UZ|Uzbekistan|64|41.7;VE|Venezuela|-64.6|7.2;VG|British Virgin Islands|-64.6|18.4;VN|Vietnam|105.4|21.7;VU|Vanuatu|166.9|-15.4;XK|Kosovo|20.9|42.6;YE|Yemen|45.9|15.3;ZA|South Africa|23.7|-29.7;ZM|Zambia|26.4|-14.7;ZW|Zimbabwe|29.9|-18.9".split(";").forEach(function (x) { x = x.split("|"); CC[x[0]] = { name: x[1], lon: +x[2], lat: +x[3] }; });
+  var nameOf = function (cc) { return (CC[cc] || {}).name || cc || "Unknown"; };
+  var map = { home: [-98, 39], key: "", dots: null, hits: [], list: [], fresh: [], seen: 0, next: 0, byCc: {} };
+  var spot = function (lon, lat, w, h) { var x = ((lon - map.home[0] + 540) % 360) / 360 * w; return [x, (TOP - lat) / (ROWS * STEP) * h]; };
+  function mapDots(w, h, d) {
+    var key = [w, h, d, map.home].join(); if (map.key === key) return map.dots;
+    var c = document.createElement("canvas"), raw = atob(LAND); c.width = w * d; c.height = h * d; var g = c.getContext("2d"); g.scale(d, d); g.fillStyle = "rgba(110,214,255,.34)";
+    for (var r = 0; r < ROWS; r++) for (var q = 0; q < COLS; q++) { var k = r * COLS + q; if (raw.charCodeAt(k >> 3) >> (7 - k % 8) & 1) { var p = spot(-180 + (q + .5) * STEP, TOP - (r + .5) * STEP, w, h); g.beginPath(); g.arc(p[0], p[1], .82, 0, 7); g.fill(); } }
+    map.key = key; return map.dots = c;
+  }
+  function drawMap(t) {
+    var c = $("map"), f = fit(c), ctx = f[0], w = f[1], h = f[2]; ctx.clearRect(0, 0, w, h); if (!w) return;
+    ctx.drawImage(mapDots(w, h, 2), 0, 0, w, h);
+    var home = spot(map.home[0], map.home[1], w, h), most = Math.max.apply(null, [1].concat(map.list.map(function (x) { return x[1]; })));
+    map.list.forEach(function (x) { var q = CC[x[0]]; if (!q) return; var p = spot(q.lon, q.lat, w, h), r = 2 + 4 * Math.sqrt(x[1] / most); glow(ctx, C.hot, p[0], p[1], r * 3, .5); ctx.fillStyle = "rgba(" + C.hot + ",.85)"; ctx.beginPath(); ctx.arc(p[0], p[1], r * .6, 0, 7); ctx.fill(); });
+    if (!reduce && t > map.next) {                       // new attempts first; in between, the last hour again
+      var cc = map.fresh.shift(), live = !!cc; if (!cc && map.recent && map.recent.length) cc = map.recent[Math.floor(Math.random() * map.recent.length)][1];
+      if (cc && CC[cc]) map.hits.push({ cc: cc, t: t, live: live, bend: .25 + Math.random() * .3 });
+      map.next = t + (map.fresh.length ? 220 : 1500 + Math.random() * 900); }
+    map.hits = map.hits.filter(function (m) { return t - m.t < 2300; });
+    map.hits.forEach(function (m) {
+      var q = CC[m.cc], a = spot(q.lon, q.lat, w, h), p = Math.min(1, (t - m.t) / 1500), mx = (a[0] + home[0]) / 2, my = Math.min(a[1], home[1]) - Math.abs(a[0] - home[0]) * m.bend, stop = .965;
+      var at = function (u) { return [(1 - u) * (1 - u) * a[0] + 2 * (1 - u) * u * mx + u * u * home[0], Math.max(2, (1 - u) * (1 - u) * a[1] + 2 * (1 - u) * u * my + u * u * home[1])]; };
+      var fade = p < 1 ? 1 : 1 - (t - m.t - 1500) / 800; ctx.lineWidth = m.live ? 1.6 : 1;
+      for (var s = 0; s < 14; s++) { var u1 = Math.max(0, p * stop - s * .02), u2 = Math.max(0, u1 - .02); if (!u1) break; var b = at(u1), e = at(u2); ctx.strokeStyle = "rgba(" + C.hot + "," + ((m.live ? .95 : .6) * (1 - s / 14) * fade).toFixed(3) + ")"; ctx.beginPath(); ctx.moveTo(b[0], b[1]); ctx.lineTo(e[0], e[1]); ctx.stroke(); }
+      if (p < 1) { var hd = at(p * stop); glow(ctx, C.hot, hd[0], hd[1], m.live ? 8 : 5, .9); } else { ctx.strokeStyle = "rgba(" + C.green + "," + (.9 * fade).toFixed(3) + ")"; ctx.beginPath(); ctx.arc(home[0], home[1], 6 + (1 - fade) * 9, 0, 7); ctx.stroke(); }   // stopped at the door
+    });
+    glow(ctx, C.cyan, home[0], home[1], 11, .8); ctx.fillStyle = "#e9fbff"; ctx.beginPath(); ctx.arc(home[0], home[1], 2.2, 0, 7); ctx.fill();
+    ctx.strokeStyle = "rgba(" + C.cyan + ",.7)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(home[0], home[1], 6, 0, 7); ctx.stroke();
+  }
+  hoverable("map", function (x, y) { if (x == null) return ""; var w = $("map").clientWidth, h = $("map").clientHeight, best = null, d = 20;
+    map.list.forEach(function (r) { var q = CC[r[0]]; if (!q) return; var p = spot(q.lon, q.lat, w, h), z = Math.hypot(p[0] - x, p[1] - y); if (z < d) { d = z; best = r; } }); return best ? "<b>" + esc(nameOf(best[0])) + "</b>" + count(best[1], "attempt", "attempts") + " in 24 hours" : ""; });
+
+  // ---------- loop ----------
+  var running = true;
+  function frame(t) { drawBg(t); drawNet(t); drawMap(t); }
+  function still() { frame(0); }
+  function loop(t) { if (!running) return; frame(t); if (!reduce) requestAnimationFrame(loop); }
+  document.addEventListener("visibilitychange", function () { running = !document.hidden; if (running) requestAnimationFrame(loop); });
+  function fitStage() { stageScale = stacked.matches ? 1 : Math.min(1, innerWidth / 1920, innerHeight / 1080); $("app").style.setProperty("--fit", stageScale.toFixed(4)); drawTrace(); drawHours(); sparks(); markOverflow(); if (reduce) still(); }
+  addEventListener("resize", fitStage);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitStage);
+  function tick() { var now = new Date(); $("time").innerHTML = esc(now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })) + '<span class="sec">' + String(now.getSeconds()).padStart(2, "0") + "</span>";
+    $("date").textContent = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }); fresh(); }
+  function tween(el, to, text) { if (to == null || isNaN(to)) { el.textContent = "--"; return; } var from = el._v == null ? to : el._v, t0 = performance.now(), d = reduce ? 0 : 900; el._v = to; var run = el._run = {};
+    (function step(now) { if (el._run !== run) return; var p = d ? Math.max(0, Math.min(1, (now - t0) / d)) : 1, e = 1 - Math.pow(1 - p, 3); el.textContent = text(from + (to - from) * e); if (p < 1) requestAnimationFrame(step); })(t0); }
+
+  // ---------- render ----------
+  var last = null, booted = false, shown = null, wasOpen = null;
+  function sparks() {                                    // each uplink: the last few minutes of traffic
+    if (!last || !last.live) return; var ids = last.live.ids || [], rows = last.live.rows || [];
+    ids.forEach(function (id, i) { var c = document.querySelector('canvas[data-wan="' + id + '"]'); if (!c) return; var f = fit(c), ctx = f[0], w = f[1], h = f[2]; ctx.clearRect(0, 0, w, h);
+      var v = rows.map(function (r) { return r[1 + i * 2]; }), u = rows.map(function (r) { return r[2 + i * 2]; }), top = Math.max.apply(null, v.concat(u, 500)), t1 = rows.length ? rows[rows.length - 1][0] : 0, span = Math.max(60, rows.length ? t1 - rows[0][0] : 60);
+      var X = function (k) { return w - (t1 - rows[k][0]) / span * w; }, Y = function (z) { return h - 1 - z / top * (h - 4); };
+      ctx.strokeStyle = "rgba(110,214,255,.12)"; ctx.beginPath(); ctx.moveTo(0, h - .5); ctx.lineTo(w, h - .5); ctx.stroke(); if (rows.length < 2) return;
+      var path = function (a) { ctx.beginPath(); a.forEach(function (z, k) { k ? ctx.lineTo(X(k), Y(z)) : ctx.moveTo(X(k), Y(z)); }); };
+      path(v); ctx.lineTo(w, h); ctx.lineTo(X(0), h); ctx.closePath(); ctx.fillStyle = "rgba(110,214,255,.14)"; ctx.fill(); path(v); ctx.strokeStyle = "#6ed6ff"; ctx.lineWidth = 1.4; ctx.stroke(); path(u); ctx.strokeStyle = "rgba(169,139,255,.9)"; ctx.lineWidth = 1.1; ctx.stroke(); });
+  }
+  function fresh() {
+    if (!last) return; var age = Math.max(0, Math.round(Date.now() / 1000 - last.generated_at)), bad = age > 120;
+    $("fresh").textContent = "Updated " + (age < 3 ? "just now" : lasting(age) + " ago") + (window.NETWATCH_SOURCE === "ws" ? ", live link" : ", remote link") + (bad ? ". The display is out of date." : "");
+    $("fresh").className = bad ? "warn-text" : ""; $("dot").style.background = bad ? "var(--amber)" : "var(--green)"; }
+  function meter(p, cls) { return '<div class="meter"><i class="' + (cls || "") + '" style="width:' + Math.max(0, Math.min(100, p)) + '%"></i></div>'; }
+  var ICON = { crit: "▲", warn: "●", info: "○" };
+
+  function render(s) {
+    last = s; $("gate").hidden = true;
+    if (!booted) { booted = true; document.body.classList.add("booted"); setTimeout(function () { document.body.classList.remove("booted"); }, 1200); }
+    if (s.assistant && s.assistant !== shown) { shown = s.assistant; document.querySelectorAll(".brand-name").forEach(function (e) { e.textContent = shown.toUpperCase(); }); document.title = shown + " Network"; }
+    $("where").textContent = "Network" + (s.location && !stacked.matches ? ", " + s.location : "");
+    var now = s.generated_at, chips = [], ticker = [], al = s.alerts || {}, n = al.counts || {}, ups = s.wans || [], lost = (s.sources || {}).lost || [];
+    mood = n.crit ? C.red : n.warn ? C.amber : C.cyan;
+    var hs = s.house || {}, link = $("house"), to = window.NETWATCH_SOURCE === "ws" ? (hs.port ? location.protocol + "//" + location.hostname + ":" + hs.port + "/" : "") : (hs.path ? hs.path + location.hash : "");
+    link.hidden = !to; if (to) link.href = to;
+
+    // alerts
+    var open = al.open || [], html = "", keys = {};
+    open.forEach(function (a) { var id = a.level + a.title + a.at; keys[id] = 1;
+      html += '<div class="alert ' + a.level + (a.old ? " old" : "") + (wasOpen && !wasOpen[id] ? " fresh" : "") + '"><div class="t"><i>' + ICON[a.level] + "</i><b>" + esc(a.title) + "</b><time>" + (a.once ? whenOf(a.at) : lasting(now - a.at)) + (a.times > 1 ? ", " + a.times + "×" : "") + "</time></div>" + (a.detail ? "<p>" + esc(a.detail) + "</p>" : "") + "</div>";
+      if (a.level !== "info") ticker.push(a.title + (a.detail ? ", " + a.detail : "")); });
+    var unsure = lost.length || al.waiting;
+    if (!open.length && unsure) html = '<div class="clear"><svg viewBox="0 0 46 46" aria-hidden="true"><circle class="spin" cx="23" cy="23" r="21" fill="none" stroke="#7ea4b6" stroke-opacity=".7" stroke-dasharray="18 7"/></svg><div><b style="color:var(--text)">No alerts so far</b><span>' + (lost.length ? lost.length + " of " + s.sources.total + " sources have not answered: " + esc(lost.join(", ")) + "." : "Making sure about " + count(al.waiting, "thing", "things") + " that stopped answering.") + "</span></div></div>";
+    else if (!open.length) html = '<div class="clear"><svg viewBox="0 0 46 46" aria-hidden="true"><circle class="spin" cx="23" cy="23" r="21" fill="none" stroke="#5ff0b0" stroke-opacity=".6" stroke-dasharray="18 7"/><path d="M14 23.5 20.5 30 33 17" fill="none" stroke="#5ff0b0" stroke-width="2.4"/></svg><div><b>All clear</b><span>Nothing on the network needs attention.</span></div></div>';
+    if (al.more) html += '<div class="none">and ' + al.more + " more</div>";
+    var past = (al.resolved || []).slice(0, open.length > 4 ? 3 : 5);
+    if (past.length) html += '<div class="sub-h"><span>Resolved</span></div>' + past.map(function (a) { return '<div class="past"><span>' + esc(a.title) + "</span><time>" + whenOf(a.end) + ", after " + lasting(a.end - a.at) + "</time></div>"; }).join("");
+    put($("alerts"), '<div class="alerts">' + html + "</div>"); level($("p-alerts"), n.crit ? "crit" : n.warn ? "warn" : "");
+    wasOpen = keys;
+    $("a-n").textContent = open.length ? [n.crit && n.crit + " critical", n.warn && count(n.warn, "warning", "warnings"), n.info && count(n.info, "note", "notes")].filter(Boolean).join(", ") : "";
+    chips.push(n.crit ? [n.crit + " critical", "crit"] : n.warn ? [count(n.warn, "warning", "warnings"), "warn"] : unsure ? ["No alerts", ""] : ["All clear", "ok"]);
+
+    // uplinks
+    var on = ups.filter(function (u) { return u.state === "online"; }).length;
+    if (ups.length) chips.push([on + " of " + ups.length + " uplinks", on === ups.length ? "ok" : on ? "warn" : "crit"]);
+    tween($("down"), ups.reduce(function (t, u) { return t + u.down; }, 0), mbps); tween($("upl"), ups.reduce(function (t, u) { return t + u.up; }, 0), mbps);
+    var box = $("wans"), ids = ups.map(function (u) { return u.id; }).join();
+    if (box._ids !== ids) { box._ids = ids; box.innerHTML = ups.map(function (u) { return '<div class="wan" data-tile="' + esc(u.id) + '"><div class="t"><span></span><span></span></div><div class="r"><span class="d"></span><small></small></div><canvas data-wan="' + esc(u.id) + '"></canvas><div class="m"></div></div>'; }).join(""); }
+    ups.forEach(function (u) { var el = box.querySelector('[data-tile="' + u.id + '"]'); if (!el) return; var ok = u.state === "online", failing = ok && u.checks.length && !u.checks.some(Boolean);
+      el.className = "wan" + (u.role === "backup" ? " backup" : "") + (!ok ? u.role === "backup" ? " warn" : " crit" : failing ? " warn" : ""); var t = el.querySelectorAll(".t span"); t[0].textContent = u.name;
+      t[1].textContent = !ok ? "Down" : u.role === "backup" ? "Standby" : u.share ? u.share + "%" : "Active"; tween(el.querySelector(".d"), u.down, mbps); el.querySelector(".r small").textContent = "down, " + mbps(u.up) + " up";
+      el.querySelector(".m").textContent = [u.ms != null ? Math.round(u.ms) + " ms" : "", u.cell ? u.cell.rat + " " + u.cell.signal + "%" : "", u.avail != null ? (u.avail >= 99.95 ? "100" : u.avail.toFixed(1)) + "% up" : ""].filter(Boolean).join(", ");
+      var tr = (u.trend || []).filter(function (x) { return x != null; });
+      el._tip = "<b>" + esc(u.isp || u.name) + "</b>" + (u.ip ? esc(u.ip) + "<br>" : "") + (u.test ? "Speed test " + u.test[0] + " down, " + u.test[1] + " up Mbps, " + whenOf(u.test[2]) + "<br>" : "") + (tr.length ? "Latency in 24 h: " + Math.round(Math.min.apply(null, tr)) + " to " + Math.round(Math.max.apply(null, tr)) + " ms<br>" : "") + "Checks passing: " + u.checks.filter(Boolean).length + " of " + u.checks.length;
+      if (!el._wired) { el._wired = 1; el.addEventListener("pointermove", function (e) { showTip(e, el._tip); }); el.addEventListener("pointerdown", function (e) { showTip(e, el._tip); }); el.addEventListener("pointerleave", function (e) { leave(e, function () { tip.hidden = true; }); }); } });
+    sparks(); trace.rows = s.trace || []; drawTrace();
+
+    // the network
+    layout(s);
+    var cl = s.clients || {}, gw = s.gateway || {};
+    $("cl-n").textContent = cl.total == null ? "--" : count(cl.total, "client", "clients"); $("cl-k").innerHTML = cl.total == null ? "" : esc(cl.wired) + " wired, " + esc(cl.wifi) + " on Wi-Fi";
+    $("gw-n").textContent = "CPU " + gw.cpu + "%"; $("gw-k").textContent = "Memory " + gw.mem + "%" + (gw.temp ? ", " + gw.temp + " °C" : "");
+
+    // home services
+    var sv = s.services || [], bad = sv.filter(function (x) { return x.ok === false; }), hl = "", lampOf = function (x) { return '<i class="lamp' + (x.ok === false ? " bad" : x.ok == null ? " idle" : "") + '"></i>'; };
+    sv.filter(function (x) { return x.main; }).forEach(function (x) { hl += '<div class="main-svc">' + lampOf(x) + '<span class="n">' + esc(x.name) + '</span><span class="v ' + (x.ok === false ? "crit-text" : x.ok == null ? "" : "ok-text") + '">' + (x.ok === false ? "Down" : x.ok == null ? "Checking" : "Running") + '</span><span class="s">' + esc([x.version && "version " + x.version, x.note, x.ms != null && x.ok && x.ms + " ms"].filter(Boolean).join(", ")) + "</span></div>"; });
+    hl += '<div class="dots">' + sv.filter(function (x) { return !x.main; }).map(function (x) { return '<div class="' + (x.ok === false ? "down" : "") + '" title="' + esc(x.note || "") + '">' + lampOf(x) + "<span>" + esc(x.name) + "</span></div>"; }).join("") + "</div>";
+    put($("home"), sv.length ? hl : none("No services set up.")); $("home-n").textContent = sv.length ? bad.length ? bad.length + " down" : sv.length + " up" : "";
+    level($("p-home"), bad.some(function (x) { return x.main; }) ? "crit" : bad.length ? "warn" : "");
+
+    // Wi-Fi: airtime in use decides how a network feels, so that is the bar
+    var aps = (s.nodes || []).filter(function (x) { return x.kind === "ap"; }).sort(function (a, b) { return (DOWN[b.state] || 0) - (DOWN[a.state] || 0) || b.clients - a.clients; });
+    put($("wifi"), '<div class="ap head"><span>Airtime in use</span><span>2.4</span><span>5</span><span>6 GHz</span><span></span></div>' + aps.map(function (a) { if (DOWN[a.state]) return '<div class="ap off"><span class="n">' + esc(a.name) + '</span><span class="gone">offline</span></div>';
+      return '<div class="ap"><span class="n">' + esc(a.name) + "</span>" + [2, 5, 6].map(function (b) { var r = (a.radios || []).find(function (x) { return x[0] === b; }); return r ? meter(r[1], r[1] >= 85 ? "crit" : r[1] >= 70 ? "warn" : "") : '<div class="meter void"></div>'; }).join("") + "<b>" + a.clients + "</b></div>"; }).join(""));
+    $("wifi-n").textContent = (cl.networks || []).map(function (x) { return x[0] + " " + x[1]; }).join(", ");
+    level($("p-wifi"), aps.some(function (a) { return DOWN[a.state]; }) ? "crit" : "");
+
+    // apps and VPN
+    var apl = (s.apps || []).map(function (a) { return a.ok == null ? row(esc(a.name), "no answer", "warn-text") : row(esc(a.name), a.ok === a.total ? a.total + " online" : a.ok + " of " + a.total, a.ok === a.total ? "ok-text" : "warn-text") + ((a.down || []).length ? '<div class="who">' + esc(a.down.join(", ") + (a.total - a.ok > a.down.length ? " and " + (a.total - a.ok - a.down.length) + " more" : "")) + "</div>" : ""); }).join("");
+    var tn = s.tunnels || [], dn = tn.filter(function (t) { return t.state === "down"; });
+    if (tn.length) { apl += row("VPN tunnels", dn.length ? tn.length - dn.length + " of " + tn.length + " up" : tn.length + " up", dn.length ? "warn-text" : "ok-text"); if (dn.length) apl += '<div class="who">' + esc(dn.map(function (t) { return t.name; }).join(", ")) + "</div>"; }
+    apl += row("People on VPN now", s.vpn_users || "none");
+    put($("apps"), apl);
+
+    // gateway, switches, power
+    var sw = (s.nodes || []).filter(function (x) { return x.kind === "switch"; }), hot = (s.nodes || []).filter(function (x) { return x.temp; }).sort(function (a, b) { return b.temp - a.temp; })[0], pl = "";
+    if ((s.poe || [])[1]) pl += '<div class="gauge">' + row("Power over Ethernet", s.poe[0] + " W") + meter(s.poe[0] / s.poe[1] * 100) + "</div>";
+    if (s.rack) pl += '<div class="gauge">' + row("Rack power units", s.rack[0].toLocaleString("en-US") + " W") + meter(s.rack[0] / s.rack[1] * 100, s.rack[0] / s.rack[1] > .8 ? "warn" : "") + "</div>";
+    pl += row("Switches", sw.filter(function (x) { return !DOWN[x.state]; }).length + " of " + sw.length + " online"); if (hot) pl += row("Warmest: " + esc(hot.name), hot.temp + " °C", hot.hot ? "crit-text" : "");
+    (gw.disks || []).forEach(function (d) { if (!d.ok || d.bad) pl += row("Gateway disk " + d.slot, "fault", "crit-text"); });
+    pl += row("Gateway running for", lasting(gw.uptime || 0)); put($("power"), pl);
+
+    // hostile traffic
+    var q = s.hostile || {}, hh = "", most = Math.max.apply(null, [1].concat((q.countries || []).map(function (x) { return x[1]; }))), aimed = Math.max.apply(null, [1].concat((q.aims || []).map(function (x) { return x[1]; })));
+    if (s.home) map.home = s.home; map.list = q.countries || []; map.recent = q.recent || [];
+    var newest = map.recent.length ? map.recent[0][0] : 0; if (map.seen) map.recent.forEach(function (r) { if (r[0] > map.seen && map.fresh.length < 12) map.fresh.push(r[1]); }); map.seen = Math.max(map.seen, newest, 1);
+    tween($("h-day"), q.ready === false && !q.day ? null : q.day, function (v) { return Math.round(v).toLocaleString("en-US"); }); $("h-src").textContent = q.sources ? count(q.sources, "source", "sources") : "";
+    $("h-sub").textContent = "stopped in 24 hours"; hours.rows = q.hourly || []; hours.normal = q.normal || 0; drawHours();
+    var bars = function (list, top, name) { return list.slice(0, 5).map(function (x) { return '<div class="bar"><span>' + esc(name(x[0])) + '</span><div><i style="width:' + (x[1] / top * 100).toFixed(1) + '%"></i></div><b>' + x[1].toLocaleString("en-US") + "</b></div>"; }).join(""); };
+    if ((q.countries || []).length) hh += '<div class="sub-h"><span>From</span></div>' + bars(q.countries, most, nameOf) + '<div class="sub-h"><span>Aimed at</span></div>' + bars(q.aims.slice(0, 4), aimed, String); else hh += none("No attempts recorded in 24 hours.");
+    if ((q.top || []).length) hh += '<div class="sub-h"><span>Most persistent</span><span>tries, ports</span></div>' + q.top.slice(0, 3).map(function (x) { return '<div class="src"><span>' + esc(x.ip) + " " + esc(x.cc) + "</span><b>" + x.n + ", " + x.ports + (x.days > 1 ? ", " + x.days + " days" : "") + "</b></div>"; }).join("");
+    var gd = q.guard || {}, ins = q.inside || {}; hh += '<div class="sub-h"><span>Defenses</span><span>7 days</span></div>';
+    hh += row("Intrusion " + (gd.mode === "ids" ? "detection" : "prevention"), gd.mode === "disabled" ? "off" : q.threats ? count(q.threats, "threat", "threats") : "on, no threats", gd.mode === "disabled" || q.threats ? "warn-text" : "ok-text");
+    hh += row("Honeypot", gd.honeypot ? q.traps ? count(q.traps, "hit", "hits") : "set, untouched" : "off", q.traps ? "crit-text" : gd.honeypot ? "ok-text" : "");
+    if (q.scanners) hh += row("Port scanners seen today", q.scanners); if ((gd.blocked || []).length) hh += row("Blocked countries", gd.blocked.join(" ")); if (ins.n) hh += row("Stopped inside the house", ins.n.toLocaleString("en-US") + " today");
+    put($("hostile"), hh); var surge = open.some(function (a) { return a.title.indexOf("Surge") === 0; }); level($("p-hostile"), q.traps ? "crit" : surge || q.threats ? "warn" : "");
+    chips.push([(q.hour || 0) + " attempts this hour", surge ? "warn" : ""]);
+
+    // updates and log
+    var up = s.updates || []; put($("updates"), up.length ? up.slice(0, 7).map(function (u) { return row("<em>" + esc(u.name) + "</em> " + esc(u.from || ""), u.to, "warn-text"); }).join("") + (up.length > 7 ? none("and " + (up.length - 7) + " more") : "") : none("Everything is up to date."));
+    $("u-n").textContent = up.length || ""; if (up.length) chips.push([count(up.length, "update", "updates") + " waiting", "warn"]);
+    put($("events"), (s.events || []).length ? '<ul class="list">' + s.events.map(function (e) { return '<li><span class="t">' + whenOf(e.at) + '</span><span class="' + (e.level ? e.level + "-text" : "") + '">' + esc(e.text) + "</span></li>"; }).join("") + "</ul>" : none("Nothing logged in 7 days."));
+    if (lost.length) chips.push([lost.length + " of " + s.sources.total + " sources not answering", "warn"]);
+    up.forEach(function (u) { ticker.push(u.name + " " + u.to + " is available"); }); (s.events || []).slice(0, 5).forEach(function (e) { ticker.push(whenOf(e.at) + " " + e.text); });
+    var tt = ticker.join("   ◆   ") || "No updates to display."; if ($("ticker-text").textContent !== tt) { $("ticker-text").textContent = tt; $("ticker").style.setProperty("--dur", Math.max(30, tt.length / 6) + "s"); }
+    put($("chips"), chips.map(function (c) { return '<span class="chip ' + c[1] + '">' + esc(c[0]) + "</span>"; }).join(""));
+    $("credit").textContent = "Map: Natural Earth";
+    fresh(); markOverflow(); if (reduce) still();
+  }
+  function gate(msg) { $("gate").hidden = false; $("gate-msg").textContent = msg; $("fresh").textContent = msg; }
+  tick(); setInterval(tick, 1000); fitStage(); requestAnimationFrame(loop);
+
+  // ---------- data ----------
+  // A page nobody can see asks for nothing: the service works harder while someone is watching.
+  var seen = function (fn) { if (!document.hidden) fn(); else document.addEventListener("visibilitychange", function again() { if (document.hidden) return; document.removeEventListener("visibilitychange", again); fn(); }); };
+  if (window.NETWATCH_SOURCE === "ws") {
+    var connect = function () {
+      var ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws" + location.search);
+      ws.onmessage = function (m) { var d; try { d = JSON.parse(m.data); } catch (e) { return; } if (d.type === "reload") location.reload(); else render(d); };
+      var leave = function () { if (document.hidden) ws.close(); };
+      document.addEventListener("visibilitychange", leave);
+      ws.onclose = function () { document.removeEventListener("visibilitychange", leave); setTimeout(function () { seen(connect); }, document.hidden ? 0 : 3000); };
+    };
+    connect();
+  } else {
+    // Remote: an AES-GCM encrypted, gzipped snapshot. The key is in the #fragment, which the browser never sends.
+    var m = /(?:^|[#&])k=([A-Za-z0-9_-]+)/.exec(location.hash);
+    if (!m) { gate("This display needs its private link (with #k=…)."); return; }
+    if (!window.crypto || !crypto.subtle) { gate("This browser can't decrypt the display (needs HTTPS)."); return; }
+    if (!window.DecompressionStream) { gate("This browser is too old for the display. Update it, or use another one."); return; }
+    var b64 = function (s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); };
+    var keyP = crypto.subtle.importKey("raw", b64(m[1]), "AES-GCM", false, ["decrypt"]), tag = null;
+    var pull = function () {
+      fetch("status.enc?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function (box) { if (box.iv === tag) return null; return keyP.then(function (k) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(box.iv) }, k, b64(box.ct)); })
+          .then(function (buf) { tag = box.iv; return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).json(); }).then(render); })
+        .catch(function (e) { if (!last) gate(e && e.name === "OperationError" ? "The key in this link doesn't match." : "No data yet (" + (e && e.message) + ")."); })
+        .then(function () { setTimeout(function () { seen(pull); }, 5000); });
+    };
+    pull();
+    var ver = null, checkVersion = function () { fetch("version.txt?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (t) { if (!t) return; t = t.trim(); if (ver === null) ver = t; else if (t !== ver) location.reload(); }).catch(function () {}); };
+    checkVersion(); setInterval(checkVersion, 60000);
+  }
+})();
+</script>
+</body>
+</html>

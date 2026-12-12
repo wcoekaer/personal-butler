@@ -84,6 +84,7 @@ a.chip:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .warn-text, .row b.warn-text { color: var(--amber); } .crit-text, .row b.crit-text { color: var(--red); } .ok-text, .row b.ok-text { color: var(--green); }
 .none { color: var(--muted); font-size: 0.8rem; }
 .who { font: 0.68rem/1.45 var(--f-data); color: var(--amber); opacity: .85; margin: -1px 0 4px; padding-left: 12px; border-left: 1px solid rgba(255,181,71,.4); }
+.who.calm { color: var(--muted); border-left-color: var(--line); }
 
 /* home services */
 .main-svc { display: grid; grid-template-columns: 9px minmax(0, 1fr) auto; gap: 1px 9px; align-items: center; padding: 3px 0 5px; }
@@ -672,7 +673,7 @@ footer.foot::before { top: 0; }
     var gd = q.guard || {}, ins = q.inside || {}; hh += '<div class="sub-h"><span>Defenses</span><span>7 days</span></div>';
     hh += row("Intrusion " + (gd.mode === "ids" ? "detection" : "prevention"), gd.mode === "disabled" ? "off" : q.threats ? count(q.threats, "threat", "threats") : "on, no threats", gd.mode === "disabled" || q.threats ? "warn-text" : "ok-text");
     hh += row("Honeypot", gd.honeypot ? q.traps ? count(q.traps, "hit", "hits") : "set, untouched" : "off", q.traps ? "crit-text" : gd.honeypot ? "ok-text" : "");
-    if (q.scanners) hh += row("Port scanners seen today", q.scanners); if ((gd.blocked || []).length) hh += row("Blocked countries", gd.blocked.join(" ")); if (ins.n) hh += row("Stopped inside the house", ins.n.toLocaleString("en-US") + " today");
+    if (q.scanners) hh += row("Port scanners seen today", q.scanners); if ((gd.blocked || []).length) hh += row("Blocked countries", gd.blocked.join(" ")); if (ins.n != null) hh += row("Home devices refused", ins.n ? ins.n.toLocaleString("en-US") + " in 24 h" : "none in 24 h") + (ins.n ? '<div class="who calm">' + esc(ins.top.map(function (x) { return x[0] + " " + x[1].toLocaleString("en-US"); }).join(", ")) + "</div>" : "");
     put($("hostile"), hh); var surge = open.some(function (a) { return a.title.indexOf("Surge") === 0; }); level($("p-hostile"), q.traps ? "crit" : surge || q.threats ? "warn" : "");
     chips.push([(q.hour || 0) + " attempts this hour", surge ? "warn" : ""]);
 

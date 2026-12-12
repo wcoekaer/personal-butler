@@ -736,6 +736,10 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
 display does not depend on it and neither can disturb the other. It only reads: the one kind of
 request it may send besides a GET is a search in the gateway's own logs.
 
+![Network display, rendered with demo data](docs/network.png)
+
+*The network display at 1920×1080, rendered with demo data: an invented house, with addresses reserved for documentation.*
+
 With a hundred devices, the rule is that healthy things are dots and counts, and only trouble gets
 a name. The display shows:
 
@@ -747,7 +751,9 @@ a name. The display shows:
 - **Hostile traffic:** connection attempts from outside that the gateway stopped, by country, service and
   source, replayed on a map; intrusion detections, honeypot hits, port scanners. What UniFi records decides
   what can be shown: attempts stopped by country blocking and intrusion prevention are recorded, those
-  dropped by the default "block everything" rule are not, unless you turn on logging for it.
+  dropped by the default "block everything" rule are not, unless you turn on logging for it. "Home devices
+  refused" is the other direction: devices at home that a rule kept away from the gateway, without the answers
+  to the gateway's own device discovery (mDNS, SSDP) and ICMP, which can run to a thousand a day.
 - **Alerts** with a severity, a start and a duration, and what was resolved in the last two days: devices
   offline (a dead switch is one alert that names what it cuts off), internet connections down, slow or
   failing their checks, overheating, VPN tunnels, cameras, door readers, phones and Connect displays, disks,

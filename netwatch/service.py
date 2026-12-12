@@ -286,9 +286,8 @@ class Watch:
         self.attempts.forget(time.time())
 
     async def poll_inside(self) -> None:
-        r = await self.gateway.search(NET2 + "traffic-flows", dict(
-            self.window(DAY), pageNumber=0, pageSize=500, action=["blocked"], direction=["local"]))
-        self.inside = inside(r.get("data") or [], int(r.get("total_element_count") or 0))
+        self.inside = inside(await self.gateway.rows(NET2 + "traffic-flows", dict(
+            self.window(DAY), pageSize=500, action=["blocked"], direction=["local"])))
 
     async def poll_log(self) -> None:
         if not self.event_names:                # names differ between versions, and an unknown one is refused

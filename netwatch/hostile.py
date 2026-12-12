@@ -95,10 +95,20 @@ class Attempts:
                 "recent": [[round(v[0]), v[2], v[3]] for v in sorted(rows, key=lambda v: -v[0])[:60] if now - v[0] < 3600]}
 
 
-def inside(records: List[dict], total: int) -> dict:
-    """Devices at home whose traffic the gateway's own rules stopped."""
-    who = Counter()
+DISCOVERY = (5353, 1900)        # mDNS and SSDP
+
+
+def inside(records: List[dict]) -> dict:
+    """Home devices whose traffic to the gateway its own rules refused.
+
+    The gateway asks "who is here?" every minute, and a rule that keeps a network away from the
+    gateway then refuses the answers. Those, and ICMP, are counted apart as chatter: they say
+    nothing about a device, and one display can send a thousand a day."""
+    who, chatter = Counter(), 0
     for r in records:
-        s = r.get("source") or {}
-        who[str(s.get("client_name") or s.get("device_name") or s.get("ip") or "?")] += max(1, int(r.get("count") or 1))
-    return {"n": total, "top": [[" ".join(k.split()), n] for k, n in who.most_common(2)]}
+        s, n = r.get("source") or {}, max(1, int(r.get("count") or 1))
+        if r.get("protocol") == "ICMP" or s.get("port") in DISCOVERY:
+            chatter += n
+        else:
+            who[" ".join(str(s.get("client_name") or s.get("device_name") or s.get("ip") or "?").split())] += n
+    return {"n": sum(who.values()), "chatter": chatter, "top": [[k, n] for k, n in who.most_common(3)]}

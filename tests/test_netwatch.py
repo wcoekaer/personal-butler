@@ -255,6 +255,13 @@ class Hostile(unittest.TestCase):
         a.forget(NOW)
         self.assertEqual(len(a.rows), 1)
 
+    def test_home_devices_answering_the_gateways_own_discovery_are_not_counted(self):
+        def refused(name, port, protocol="UDP", **more):
+            return dict({"protocol": protocol, "count": 1, "source": {"client_name": name, "ip": "192.0.2.9", "port": port}}, **more)
+        out = hostile.inside([refused("Hall display", 5353)] * 40 + [refused("TV", 1900)] * 5 + [refused("Hall display", None, "ICMP")] * 9
+                             + [refused("Old camera ", 50001, "TCP")] * 3 + [refused("Plug", 50002, "TCP", count=2)])
+        self.assertEqual(out, {"n": 5, "chatter": 54, "top": [["Old camera", 3], ["Plug", 2]]})
+
     def test_a_surge_is_measured_against_a_normal_hour(self):
         w = watch()
         w.attempts.add([attempt(i, NOW - 30 - i) for i in range(90)])

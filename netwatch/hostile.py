@@ -33,11 +33,13 @@ def aimed_at(protocol: str, port: Optional[int]) -> str:
 
 
 class Attempts:
-    """The last 7 days of stopped inbound attempts, by record id (records arrive more than once)."""
+    """The last 7 days of stopped inbound attempts, by record id (records arrive more than once).
+
+    One record is one attempt. Its `count` only says how often the same packet was sent again."""
 
     def __init__(self, days: float = 7.0):
         self.days = days
-        self.rows: Dict[str, tuple] = {}        # id -> (time, ip, country, what, port, wan, count)
+        self.rows: Dict[str, tuple] = {}        # id -> (time, ip, country, what, port, wan)
         self.latest = 0.0
 
     def add(self, records: List[dict]) -> None:
@@ -47,7 +49,7 @@ class Attempts:
                 continue
             at = float(r["time"]) / 1000.0
             self.rows[r["id"]] = (at, src.get("ip") or "", src.get("region") or "", aimed_at(str(r.get("protocol")), dst.get("port")),
-                                  dst.get("port"), (r.get("in") or {}).get("network_name") or "", max(1, int(r.get("count") or 1)))
+                                  dst.get("port"), (r.get("in") or {}).get("network_name") or "")
             self.latest = max(self.latest, at)
 
     def forget(self, now: float) -> None:
@@ -61,7 +63,7 @@ class Attempts:
         for v in self.rows.values():
             h = int((now - v[0]) // 3600)
             if h >= 1:
-                hours[h] += v[6]
+                hours[h] += 1
         if not hours:
             return 0.0
         span = min(int(self.days * 24), max(hours))
@@ -73,24 +75,23 @@ class Attempts:
         day = [v for v in rows if now - v[0] < DAY]
         hourly = [0] * 24                         # oldest first; the last bar is the past 60 minutes
         for v in day:
-            hourly[23 - min(23, int((now - v[0]) // 3600))] += v[6]
-        total = lambda xs: sum(v[6] for v in xs)
+            hourly[23 - min(23, int((now - v[0]) // 3600))] += 1
         countries, aims, wans = Counter(), Counter(), Counter()
         by_ip: Dict[str, list] = defaultdict(list)
         for v in day:
-            countries[v[2]] += v[6]
-            aims[v[3]] += v[6]
-            wans[v[5]] += v[6]
+            countries[v[2]] += 1
+            aims[v[3]] += 1
+            wans[v[5]] += 1
             by_ip[v[1]].append(v)
         days_seen: Dict[str, set] = defaultdict(set)
         for v in rows:
             days_seen[v[1]].add(int((now - v[0]) // DAY))
-        top = sorted(by_ip.items(), key=lambda kv: -total(kv[1]))[:5]
+        top = sorted(by_ip.items(), key=lambda kv: -len(kv[1]))[:5]
         scanners = sum(1 for vs in by_ip.values() if len({v[4] for v in vs if v[4]}) >= 5)
-        return {"hour": hourly[23], "day": total(day), "week": total(rows), "sources": len(by_ip),
+        return {"hour": hourly[23], "day": len(day), "week": len(rows), "sources": len(by_ip),
                 "normal": round(self.normal_hour(now)), "hourly": hourly, "scanners": scanners,
                 "countries": countries.most_common(8), "aims": aims.most_common(6), "wans": wans.most_common(4),
-                "top": [{"ip": ip, "cc": vs[0][2], "n": total(vs), "ports": len({v[4] for v in vs if v[4]}),
+                "top": [{"ip": ip, "cc": vs[0][2], "n": len(vs), "ports": len({v[4] for v in vs if v[4]}),
                          "days": len(days_seen[ip])} for ip, vs in top],
                 "recent": [[round(v[0]), v[2], v[3]] for v in sorted(rows, key=lambda v: -v[0])[:60] if now - v[0] < 3600]}
 
@@ -99,16 +100,16 @@ DISCOVERY = (5353, 1900)        # mDNS and SSDP
 
 
 def inside(records: List[dict]) -> dict:
-    """Home devices whose traffic to the gateway its own rules refused.
+    """Home devices whose traffic to the gateway its own rules refused, one per record as above.
 
     The gateway asks "who is here?" every minute, and a rule that keeps a network away from the
     gateway then refuses the answers. Those, and ICMP, are counted apart as chatter: they say
     nothing about a device, and one display can send a thousand a day."""
     who, chatter = Counter(), 0
     for r in records:
-        s, n = r.get("source") or {}, max(1, int(r.get("count") or 1))
+        s = r.get("source") or {}
         if r.get("protocol") == "ICMP" or s.get("port") in DISCOVERY:
-            chatter += n
+            chatter += 1
         else:
-            who[" ".join(str(s.get("client_name") or s.get("device_name") or s.get("ip") or "?").split())] += n
+            who[" ".join(str(s.get("client_name") or s.get("device_name") or s.get("ip") or "?").split())] += 1
     return {"n": sum(who.values()), "chatter": chatter, "top": [[k, n] for k, n in who.most_common(3)]}

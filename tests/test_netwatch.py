@@ -243,10 +243,10 @@ class Hostile(unittest.TestCase):
         a.add(rows)
         a.add(rows)                             # the same records again, as every poll brings
         s = json.loads(json.dumps(a.summary(NOW)))
-        self.assertEqual((s["hour"], s["day"], s["week"], s["sources"]), (1, 4, 5, 1))
-        self.assertEqual(s["countries"], [["CN", 4]])
-        self.assertEqual(s["aims"], [["Telnet", 3], ["SSH", 1]])
-        self.assertEqual((len(s["hourly"]), sum(s["hourly"])), (24, 4))
+        self.assertEqual((s["hour"], s["day"], s["week"], s["sources"]), (1, 2, 3, 1), "an attempt and its retries count once")
+        self.assertEqual(s["countries"], [["CN", 2]])
+        self.assertEqual(s["aims"], [["SSH", 1], ["Telnet", 1]])
+        self.assertEqual((len(s["hourly"]), sum(s["hourly"])), (24, 2))
         self.assertEqual(s["top"][0]["ip"], "203.0.113.9")
 
     def test_old_records_are_dropped(self):
@@ -260,7 +260,7 @@ class Hostile(unittest.TestCase):
             return dict({"protocol": protocol, "count": 1, "source": {"client_name": name, "ip": "192.0.2.9", "port": port}}, **more)
         out = hostile.inside([refused("Hall display", 5353)] * 40 + [refused("TV", 1900)] * 5 + [refused("Hall display", None, "ICMP")] * 9
                              + [refused("Old camera ", 50001, "TCP")] * 3 + [refused("Plug", 50002, "TCP", count=2)])
-        self.assertEqual(out, {"n": 5, "chatter": 54, "top": [["Old camera", 3], ["Plug", 2]]})
+        self.assertEqual(out, {"n": 4, "chatter": 54, "top": [["Old camera", 3], ["Plug", 1]]})
 
     def test_a_surge_is_measured_against_a_normal_hour(self):
         w = watch()

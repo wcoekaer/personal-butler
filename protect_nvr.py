@@ -20,6 +20,7 @@ Only GET requests are made. The NVR's certificate is self-signed (verify_tls: fa
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import json
 import os
@@ -31,6 +32,16 @@ from feeds import Feed, log
 
 KINDS = ("cameras", "sensors", "lights", "chimes", "viewers")
 READINGS = ("temperature", "humidity")
+# The API answers 10 requests a second per key, shared with the network display (netwatch/).
+TRIES = 4
+
+
+def retry_after(headers) -> float:
+    """Seconds to wait after an HTTP 429, as the NVR asks (it says 1)."""
+    try:
+        return min(10.0, max(1.0, float(headers.get("Retry-After", 1))))
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def norm_mac(mac) -> str:
@@ -55,12 +66,16 @@ class ProtectNvr(Feed):
     async def fetch(self, session, path: str):
         url = "https://%s/proxy/protect/integration/v1/%s" % (self.cfg["host"], path)
         headers = {"X-API-KEY": os.environ["PROTECT_NVR_API_KEY"], "Accept": "application/json"}
-        async with session.get(url, headers=headers, ssl=None if self.cfg.get("verify_tls") else False) as r:
-            if r.status == 404:
-                return []  # a device kind this Protect version doesn't list
-            if r.status != 200:
-                raise RuntimeError("protect_nvr %s HTTP %s" % (path, r.status))
-            return json.loads(await r.text())
+        for attempt in range(1, TRIES + 1):
+            async with session.get(url, headers=headers, ssl=None if self.cfg.get("verify_tls") else False) as r:
+                if r.status == 404:
+                    return []  # a device kind this Protect version doesn't list
+                if r.status == 200:
+                    return json.loads(await r.text())
+                if r.status != 429 or attempt == TRIES:
+                    raise RuntimeError("protect_nvr %s HTTP %s" % (path, r.status))
+                wait = retry_after(r.headers)
+            await asyncio.sleep(wait)
 
     async def poll(self, session) -> None:
         if not self.cfg.get("host"):

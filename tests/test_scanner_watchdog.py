@@ -129,6 +129,34 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual([e["kind"] for e in back], ["source_back"])
         self.assertTrue(back[0]["detail"].startswith("The weather station is reporting again"))
 
+    def test_a_message_without_the_reading_is_not_a_report(self):
+        """Regression (2026-12-20): the weather service answered for a station that had stopped
+        reporting, with the station's id and place but no readings."""
+        topic, cfg = "http_weatherflow", {"watchdog": {"startup_grace_minutes": 0, "sources": [
+            {"name": "Weather station", "spoken": "the weather station", "mqtt": "http_weatherflow",
+             "field": "fields.temperature", "quiet_minutes": 30}]}}
+
+        def dog():
+            wd = watchdog.SourceWatchdog(cfg, self.journal, mqtt=self.mqtt, topic_matches=jarvis.topic_matches,
+                                         extract_field=jarvis.extract_field)
+            wd.started = self.now - 7200
+            return wd
+
+        def message(minutes_ago, fields):
+            self.mqtt.values[topic] = (json.dumps({"fields": fields}), dt.datetime.fromtimestamp(self.now - 60 * minutes_ago))
+        wd = dog()
+        message(40, {"temperature": 12.5, "station_id": 1})
+        self.assertEqual(wd.check(self.now - 39 * 60), [])
+        message(20, {"station_id": 1})
+        self.assertEqual(wd.check(self.now - 19 * 60), [])
+        self.assertEqual(dog().check(self.now - 18 * 60), [])               # a restart remembers the last reading
+        message(0, {"station_id": 1})
+        self.assertEqual([e["detail"] for e in wd.check(self.now)],
+                         ["The weather station has gone quiet; nothing for 40 minutes."])
+        self.assertEqual(wd.check(self.now + 60), [])                       # still no readings: not "back"
+        message(0, {"temperature": 12.5, "station_id": 1})
+        self.assertEqual([e["kind"] for e in wd.check(self.now)], ["source_back"])
+
     def test_disconnected_broker_judges_nothing(self):
         self.seen("http_weatherflow", 90)
         self.connected = False

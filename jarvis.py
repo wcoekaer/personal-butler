@@ -483,6 +483,14 @@ class MqttState:
         self._on_message(None, None, types.SimpleNamespace(topic=topic, payload=payload.encode(), retain=False))
 
     def _on_message(self, client, userdata, msg):
+        # An exception that leaves this callback ends paho's network thread, and with it every
+        # topic until a restart: one bad message is logged and skipped instead.
+        try:
+            self._handle_message(msg)
+        except Exception:
+            log.exception("MQTT message on %s failed", msg.topic)
+
+    def _handle_message(self, msg) -> None:
         if len(msg.payload) > int(self.cfg.get("max_payload_bytes", 65536)):
             # e.g. camera snapshot JPEGs: note the topic for discovery, but
             # don't decode or keep the data
@@ -3014,7 +3022,8 @@ async def scheduler(cfg: dict) -> None:
         SCANNER.listeners.append(alerter.submit)
         SCANNER.start()
     if (cfg.get("watchdog") or {}).get("enabled"):
-        WATCHDOG = watchmod.SourceWatchdog(cfg, JOURNAL, mqtt=MQTT, scanner=SCANNER, topic_matches=topic_matches)
+        WATCHDOG = watchmod.SourceWatchdog(cfg, JOURNAL, mqtt=MQTT, scanner=SCANNER, topic_matches=topic_matches,
+                                           extract_field=extract_field)
         WATCHDOG.listeners.append(alerter.submit)
         wd_task = asyncio.create_task(WATCHDOG.run())
         wd_task.add_done_callback(lambda t: t.cancelled() or t.exception() and

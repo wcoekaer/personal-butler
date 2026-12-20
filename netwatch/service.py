@@ -333,16 +333,22 @@ class Watch:
         self.system = unifi.system_summary(await self.gateway.get("/api/system"))
 
     async def poll_nvr(self) -> None:
+        from protect_nvr import TRIES, retry_after       # Jarvis polls the same NVR with the same key
+
         base = "https://%s/proxy/protect/integration/v1/" % self.net["nvr"]["host"]
         headers = {"X-API-KEY": os.environ["PROTECT_NVR_API_KEY"], "Accept": "application/json"}
 
         async def read(path):
-            async with self.session.get(base + path, headers=headers, ssl=False) as r:
-                if r.status == 404:
-                    return []
-                if r.status != 200:
-                    raise RuntimeError("NVR %s HTTP %d" % (path, r.status))
-                return json.loads(await r.text())
+            for attempt in range(1, TRIES + 1):
+                async with self.session.get(base + path, headers=headers, ssl=False) as r:
+                    if r.status == 404:
+                        return []
+                    if r.status == 200:
+                        return json.loads(await r.text())
+                    if r.status != 429 or attempt == TRIES:
+                        raise RuntimeError("NVR %s HTTP %d" % (path, r.status))
+                    wait = retry_after(r.headers)
+                await asyncio.sleep(wait)
         info, nvr = await read("meta/info"), await read("nvrs")
         devices = {k: await read(k) for k in ("cameras", "sensors", "lights", "chimes", "viewers")}
         self.apps["nvr"] = unifi.nvr_summary(nvr if isinstance(nvr, dict) else {}, info or {}, devices)

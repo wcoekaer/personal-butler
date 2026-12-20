@@ -485,6 +485,7 @@ def ssh_put(rcfg: dict, name: str, data: bytes) -> None:
     """Write `data` to <path>/<name> on the remote host atomically (tmp + mv)."""
     import shlex
     import subprocess
+    import uuid
 
     path = rcfg["path"].rstrip("/") + "/" + name
     cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "LogLevel=ERROR"]
@@ -492,8 +493,10 @@ def ssh_put(rcfg: dict, name: str, data: bytes) -> None:
         cmd += ["-i", os.path.expanduser(rcfg["identity"])]
     if rcfg.get("user"):
         cmd += ["-l", rcfg["user"]]
-    q = shlex.quote(path)
-    cmd += [rcfg["host"], "cat > %s.tmp && chmod 644 %s.tmp && mv %s.tmp %s" % (q, q, q, q)]
+    # A name of its own per upload: the status, a new picture and the audio upload from different
+    # threads, and two uploads of one file would move each other's .tmp away.
+    q, tmp = shlex.quote(path), shlex.quote("%s.%s.tmp" % (path, uuid.uuid4().hex[:8]))
+    cmd += [rcfg["host"], "cat > %s && chmod 644 %s && mv %s %s || { rm -f %s; exit 1; }" % (tmp, tmp, tmp, q, tmp)]
     r = subprocess.run(cmd, input=data, capture_output=True, timeout=60)
     if r.returncode != 0:
         raise RuntimeError("ssh put %s failed: %s" % (name, r.stderr.decode(errors="replace").strip()[:200]))

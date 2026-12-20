@@ -200,7 +200,9 @@ WAN link is up.
 `watchdog.sources` lists what should keep reporting. Each source is one of `mqtt: <topic
 pattern>` (home broker), `scanner: rf|rid|wifi|rc900|any`, `airspace_sensor: <sensor id>`
 (its `last_observation_at`), or `health: <name>` (a Jarvis health record, see `jarvis status`),
-with `quiet_minutes`. Jarvis says when a source goes quiet and when it is back, once per
+with `quiet_minutes`. An `mqtt` source can also name a `field` (dotted, as in `mqtt.topics`):
+only messages that hold that reading count, so a weather station whose cloud service answers
+without any readings is still quiet. Jarvis says when a source goes quiet and when it is back, once per
 outage; sources that go quiet together are named in one sentence. A source whose connection
 is itself down (broker disconnected, airspace API failing) isn't judged, so a broken link is
 one alert. Quiet sources also show on the HUD and are listed in the next briefing. A retained

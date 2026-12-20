@@ -3,6 +3,7 @@
 Each source in `watchdog.sources` names where its freshness comes from:
 
   mqtt: <topic pattern>          newest observation among matching home-broker topics
+                                 (with `field`, only messages that hold that reading count)
   scanner: rf|rid|wifi|rc900|any newest message from the RF scanner box's broker
   airspace_sensor: <sensor id>   last_observation_at of an airspace-server sensor
   health: <journal health name>  last time that health record read "ok"
@@ -38,12 +39,14 @@ def _cap(text: str) -> str:
 
 class SourceWatchdog:
     def __init__(self, cfg: dict, journal, mqtt=None, scanner=None,
-                 topic_matches: Optional[Callable[[str, str], bool]] = None):
+                 topic_matches: Optional[Callable[[str, str], bool]] = None,
+                 extract_field: Optional[Callable[[str, str], object]] = None):
         wcfg = cfg.get("watchdog") or {}
         self.journal = journal
         self.mqtt = mqtt
         self.scanner = scanner
         self.topic_matches = topic_matches
+        self.extract_field = extract_field
         self.check_s = float(wcfg.get("check_seconds", 60))
         self.grace_s = 60 * float(wcfg.get("startup_grace_minutes", 10))
         self.airspace_every = float(wcfg.get("airspace_poll_seconds", 300))
@@ -74,8 +77,10 @@ class SourceWatchdog:
             if not (m and m.client and m.client.is_connected()) or not self.topic_matches:
                 return None
             with m.lock:
-                times = [v[1].timestamp() for t, v in m.values.items() if self.topic_matches(ref, t)]
-            return max(times, default=0.0)
+                found = [(v[0], v[1].timestamp()) for t, v in m.values.items() if self.topic_matches(ref, t)]
+            if s.get("field") and self.extract_field:
+                return self._last_reading(s, found)
+            return max((at for _, at in found), default=0.0)
         if kind == "scanner":
             sc = self.scanner
             if not (sc and sc.connected):
@@ -92,6 +97,17 @@ class SourceWatchdog:
                 st["ok_at"] = row["at"]
             return st.get("ok_at") or self.started
         return None
+
+    def _last_reading(self, s: dict, found: List[tuple]) -> float:
+        """When the source last sent its `field`. The MQTT state holds only the latest message of a
+        topic, which may be one without the reading, so the time is kept here, across restarts."""
+        st = self.state[s["name"]]
+        at = max((at for payload, at in found if self.extract_field(payload, s["field"]) is not None), default=0.0)
+        if at > st.get("field_at", 0.0):
+            st["field_at"] = at
+            if self.journal:
+                self.journal.put("watchdog:state", self.state)
+        return st.get("field_at", 0.0)
 
     async def _poll_airspace(self, session) -> None:
         url = os.environ.get("AIRSPACE_URL", "").rstrip("/")

@@ -19,10 +19,13 @@ def timestamp(value, default=None):
             result = float(value)
             if not math.isfinite(result):
                 return default
-            dt.datetime.fromtimestamp(result)  # reject values outside datetime's range
-            return result
-        return dt.datetime.fromisoformat(str(value).replace('Z', '+00:00')).timestamp()
-    except (ValueError, TypeError, OverflowError):
+        else:
+            result = dt.datetime.fromisoformat(str(value).replace('Z', '+00:00')).timestamp()
+        # Reject what datetime can't show in this time zone: 0001-01-01T00:00:00Z ("never", from
+        # the HomeKit bridge) is a valid date that falls in the year 0 west of Greenwich.
+        dt.datetime.fromtimestamp(result)
+        return result
+    except (ValueError, TypeError, OverflowError, OSError):
         return default
 
 

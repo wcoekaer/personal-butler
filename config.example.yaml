@@ -255,7 +255,7 @@ watchdog:
   startup_grace_minutes: 10
   sources:
     - {name: Home MQTT broker, spoken: the connection to the home MQTT broker, health: mqtt, quiet_minutes: 5}
-    - {name: Weather station, spoken: the weather station, mqtt: http_weatherflow, quiet_minutes: 30}
+    - {name: Weather station, spoken: the weather station, mqtt: http_weatherflow, field: fields.obs_0_air_temperature, quiet_minutes: 30}
     - {name: Powerpack, spoken: the Powerpack, mqtt: /tesla/powerpack/state, quiet_minutes: 15}
     - {name: Airspace server, spoken: the airspace server, health: airspace, quiet_minutes: 15}
     # - {name: ADS-B receiver, spoken: the ADS-B receiver, airspace_sensor: <sensor id>, quiet_minutes: 30}

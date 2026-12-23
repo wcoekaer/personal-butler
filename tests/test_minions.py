@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -156,6 +157,42 @@ class CodexSessions(Home):
         self.codex(codex_start(NOW - 300, SID, source=spawn), codex_call(NOW - 10), sid=SID)
         s = self.report()["sessions"]
         self.assertEqual((len(s), [h["name"] for h in s[0]["helpers"]]), (1, ["Ada"]))
+
+
+class YourOwnWords(Home):
+    """What you type to an agent stays on the machine: not in the report, so not in the page or its uploaded copy either."""
+    MINE = "please repair the secret garden gate"
+
+    def threads(self):
+        """Codex's own list of sessions. It uses your first message as the title until a session has a name."""
+        c = sqlite3.connect(str(self.home / ".codex/state_5.sqlite"))
+        c.execute("create table threads (id, updated_at, title, first_user_message)")
+        c.execute("insert into threads values (?, ?, ?, ?)", (CID, int(NOW), self.MINE, self.MINE))
+        c.commit()
+        c.close()
+
+    def test_claude(self):
+        self.running(name="")
+        self.claude({"type": "user", "timestamp": iso(NOW - 60), "cwd": "/srv/shop", "message": {"role": "user", "content": self.MINE}},
+                    answer(NOW - 50, "m1", "The hinge was loose."), {"type": "last-prompt", "lastPrompt": self.MINE, "sessionId": SID})
+        r = self.report()
+        self.assertEqual(r["sessions"][0]["say"], "The hinge was loose.")
+        self.assertNotIn("garden", json.dumps(r))
+
+    def test_codex(self):
+        said = lambda kind, text: {"type": "event_msg", "timestamp": iso(NOW - 40), "payload": {"type": "item_completed", "item": {"type": kind, "content": [{"type": "text", "text": text}]}}}
+        self.codex(codex_start(NOW - 900), said("UserMessage", self.MINE), said("AgentMessage", "The hinge was loose."), codex_call(NOW - 20))
+        self.threads()
+        r = self.report()
+        self.assertEqual((r["sessions"][0]["say"], r["sessions"][0]["title"]), ("The hinge was loose.", ""))
+        self.assertIn("make test", r["sessions"][0]["doing"][0])
+        self.assertNotIn("garden", json.dumps(r))
+
+    def test_a_codex_session_with_a_name_shows_the_name(self):
+        self.codex(codex_start(NOW - 900), codex_call(NOW - 20))
+        self.threads()
+        lines(self.home / ".codex/session_index.jsonl", [{"id": CID, "thread_name": "Repair a hinge"}])
+        self.assertEqual(self.report()["sessions"][0]["title"], "Repair a hinge")
 
 
 class Text(unittest.TestCase):
@@ -313,6 +350,9 @@ class Page(unittest.TestCase):
         html = PAGE.read_text()
         self.assertNotRegex(html, r"192\.168\.|@[\w-]+\.(?:com|net)|/Users/|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}")
         self.assertIn("<!--SOURCE-->", html)
+
+    def test_has_no_place_for_what_you_typed(self):
+        self.assertNotRegex(PAGE.read_text(), r"\bs\.prompt\b|What you said")
 
     def test_the_probe_runs_on_python_3_9(self):
         import ast

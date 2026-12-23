@@ -5,6 +5,7 @@ standard input, so nothing is installed or written there. Afterwards each line o
 for a report, and the answer is one line of JSON. It ends when its input closes.
 
 It only reads: the session files both tools keep under ~/.claude and ~/.codex, and the process list.
+What you typed yourself is never part of a report, only what the agents say and do.
 Standard library only, Python 3.9 or newer.
 """
 
@@ -186,7 +187,7 @@ class Transcript:
         self.pos = None                 # where following goes on
         self.old = 0                    # how far the history has been read
         self.old_end = 0
-        self.title = self.prompt = self.say = self.model = self.effort = self.cwd = self.branch = self.kind = self.about = ""
+        self.title = self.say = self.model = self.effort = self.cwd = self.branch = self.kind = self.about = ""
         self.said = ""                  # the end of the last message, to see whether it is a question
         self.account = ""               # the subscription it runs on; that can change during a session
         self.old_account = ""           # the same, while reading the history
@@ -305,8 +306,6 @@ class Claude(Transcript):
             if not answers and not d.get("isMeta") and not d.get("isCompactSummary"):
                 self.pending, self.prompt_at = {}, at
                 self.cwd = d.get("cwd") or self.cwd
-        elif kind == "last-prompt":
-            self.prompt = clean(d.get("lastPrompt"), 300) or self.prompt
         elif kind in ("ai-title", "custom-title"):
             self.title = clean(d.get("aiTitle") or d.get("customTitle"), 90) or self.title
         elif kind == "system" and d.get("subtype") == "turn_duration":
@@ -404,7 +403,7 @@ class Codex(Transcript):
             if item.get("type") == "AgentMessage" and text.strip():
                 self.say, self.said = clean(text, 420), text[-400:]
             elif item.get("type") == "UserMessage":
-                self.prompt, self.prompt_at, self.question = clean(text, 300) or self.prompt, at, ""
+                self.prompt_at, self.question = at, ""
             elif item.get("type") == "FunctionCallOutput":          # your answer to a question it had asked
                 self.question = ""
         if at:
@@ -732,13 +731,13 @@ class Probe:
                 continue
             row, at_work = threads.get(sid) or {}, t.running and (sid in loaded or now - t.mtime < 300)
             state = "asks" if t.question and (sid in loaded or at_work) else "working" if at_work else "closed" if sid not in loaded else "asks" if asks(t.said) else "turn"
+            # The title in Codex's list of threads is your first message until the session has a name, so only a name will do.
             item = {"id": sid, "tool": "codex", "app": "desktop" if "desktop" in t.origin.lower() else "script" if t.source == "exec" else "terminal",
-                    "title": clean(names.get(sid) or row.get("title") or t.prompt, 90), "state": state, "started": t.first_at,
+                    "title": clean(names.get(sid), 90), "state": state, "started": t.first_at,
                     "since": t.asked_at if state == "asks" and t.question else t.running_since if state == "working" else t.turn_at or t.last_at}
             if at_work and not t.running_since:
                 t.running_since = self.turn_started(sid) or t.prompt_at or t.last_at
                 item["since"] = item["since"] or t.running_since
-            t.prompt = t.prompt or clean(row.get("first_user_message"), 300)
             if t.kind == "automation":
                 item["scheduled"] = True
             if t.question and state == "asks":
@@ -759,7 +758,7 @@ class Probe:
         out = {"cwd": cwd.replace(self.home, "~", 1) if cwd.startswith(self.home) else cwd, "folder": cwd, "project": project(cwd) if cwd else ""}
         if t:
             account = t.account or Claude.signed_in if t.tool == "claude" else Codex.owner(t.creator, *t.charge) if t.charge else t.creator
-            out.update(account=account, branch=t.branch if t.branch != "HEAD" else "", model=t.model, effort=t.effort, context=t.context, window=t.window, prompt=t.prompt,
+            out.update(account=account, branch=t.branch if t.branch != "HEAD" else "", model=t.model, effort=t.effort, context=t.context, window=t.window,
                        say=t.say, last=t.last_at, doing=self.doing(t))
         return out
 

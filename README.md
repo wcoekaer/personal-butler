@@ -712,8 +712,10 @@ everybody doing, and how long will my subscriptions last. It is a service of its
   are listed as parked, and those that were closed in the last two days follow below.
 - **At work:** project, machine, model, what it does right now and for how long, helpers, tokens today, context
   size, processor use. A session that has written nothing for 20 minutes gets a remark.
-- **One session up close** (click it anywhere): all of the above, what you asked, its last words, and the command
-  that opens it again in a terminal, over SSH when it lives elsewhere.
+- **One session up close** (click it anywhere): all of the above, its last words, and the command that opens it
+  again in a terminal, over SSH when it lives elsewhere.
+- **Not what you typed:** your own messages never leave the machine they were typed on. Codex uses your first message
+  as the title until a session has a name; such a session is listed as "Untitled session in" its project.
 - **Limits:** every subscription apart, also when you switch between accounts: how much is used, where it is in
   use, when it resets, and whether it lasts until then at this pace. The notch on the bar is how much of the time is over.
 - **Tokens** per day, project and 10 minutes, and who used them. Counted are new tokens (input read for the first
@@ -850,8 +852,8 @@ Set it up:
   setup code). The repo has only `.env.example` and `config.example.yaml`.
 - **Wall display:** the remote copy is encrypted end to end. The local one needs
   `HUD_TOKEN`.
-- **Minions display** (`minions`): its snapshot holds titles of sessions, the start of your last message and of the
-  last answer, commands, folder names, and the e-mail addresses of your subscriptions. Whatever looks like a password, key
+- **Minions display** (`minions`): its snapshot holds titles of sessions, the start of the agent's last answer (not
+  your messages), commands, folder names, and the e-mail addresses of your subscriptions. Whatever looks like a password, key
   or token is cut out on the machine itself, before it is sent; that is a filter for known forms, not a guarantee. The remote copy is
   encrypted like the other displays', with the same key: who can open one can open all. The local one needs `HUD_TOKEN`.
 - **Radar map** (`hud.radar_map`): one request to the imagery service carries the home

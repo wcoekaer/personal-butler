@@ -702,12 +702,13 @@ everybody doing, and how long will my subscriptions last. It is a service of its
 
 *The minions display at 1920×1080, rendered with demo data.*
 
-- **The stage:** every machine is a platform, and every open session a robot on it. A round orange one is
-  Claude, a six-sided violet one is Codex. At work it types; when it is done it waves; when it asks you
-  something it calls in amber; while a command it started runs, a ring turns above it; after 12 hours without
-  you it sleeps. Small drones around it are its helpers (subagents). The dots that come down from Claude and
-  Codex are tokens, more of them for more tokens. The rim of a platform shows the load of the machine. The
-  display goes round and lets everybody say what they are doing. Point at a robot to hold that, or click it.
+- **The stage:** every machine is a platform, and every open session a little winged daemon above it. One with
+  an ember wing is Claude, one with blue fur and a violet wing is Codex. At work it writes in its book, and its
+  eyes glow green; when it is done it smiles under a check mark; when it asks you something it waves its quill,
+  in amber; while a command it started runs, a ring turns above it; after 12 hours without you it sleeps. Tiny
+  daemons around it are its helpers (subagents). The dots that come down from Claude and Codex are tokens, more of
+  them for more tokens. The rim of a platform shows the load of the machine. The display goes round and lets
+  everybody say what they are doing. Point at a daemon to hold that, or click it.
 - **Your turn:** questions first, then what is done, with the last words of each. Sessions untouched for 12 hours
   are listed as parked, and those that were closed in the last two days follow below.
 - **At work:** project, machine, model, what it does right now and for how long, helpers, tokens today, context

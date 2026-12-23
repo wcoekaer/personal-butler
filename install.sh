@@ -7,6 +7,7 @@
 #   ./install.sh homekit-bridge  # HomeKit -> MQTT bridge app (needs Xcode signed in to your team)
 #   ./install.sh homekit-watchdog  # restarts the bridge when it dies or goes quiet (part of homekit-bridge)
 #   ./install.sh netwatch   # network display (LaunchAgent); run again after changing its settings or code
+#   ./install.sh minions    # minions display: your Claude and Codex sessions (LaunchAgent); again after a change
 #   ./install.sh restart    # restart whichever is installed (after editing config.yaml)
 #   ./install.sh status
 #   ./install.sh uninstall
@@ -26,6 +27,8 @@ HKW_LABEL="com.jarvis.homekit-watchdog"
 HKW_PLIST="$HOME/Library/LaunchAgents/$HKW_LABEL.plist"
 NW_LABEL="com.jarvis.netwatch"
 NW_PLIST="$HOME/Library/LaunchAgents/$NW_LABEL.plist"
+MN_LABEL="com.jarvis.minions"
+MN_PLIST="$HOME/Library/LaunchAgents/$MN_LABEL.plist"
 
 install_homekit_watchdog() {
     # Long-running: watches homekit/bridge/heartbeat and restarts the bridge app (see the script).
@@ -58,41 +61,45 @@ EOF
     echo "Installed bridge watchdog $HKW_PLIST. Log: $LOG_DIR/homekit-watchdog.log"
 }
 
-install_netwatch() {
-    # Long-running: the network display (netwatch/). Separate from the Jarvis service.
+install_display() {
+    # Long-running: a display with a service of its own (netwatch/, minions/). Separate from the Jarvis service.
+    local module="$1" label="$2" plist="$3" what="$4"
     ensure_venv
-    ( cd "$DIR" && "$PY" - <<EOF
+    ( cd "$DIR" && "$PY" - "$module" <<EOF
 import sys, yaml
-sys.exit(0 if ((yaml.safe_load(open("config.yaml")) or {}).get("netwatch") or {}).get("enabled") else "Set netwatch.enabled: true in config.yaml first")
+name = sys.argv[1]
+sys.exit(0 if ((yaml.safe_load(open("config.yaml")) or {}).get(name) or {}).get("enabled") else "Set %s.enabled: true in config.yaml first" % name)
 EOF
     ) || exit 1
-    mkdir -p "$(dirname "$NW_PLIST")"
-    launchctl bootout "gui/$(id -u)/$NW_LABEL" 2>/dev/null || true
-    cat > "$NW_PLIST" <<EOF
+    mkdir -p "$(dirname "$plist")"
+    if launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
+        launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+    fi
+    cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>Label</key><string>$NW_LABEL</string>
+    <key>Label</key><string>$label</string>
     <key>ProgramArguments</key>
-    <array><string>$PY</string><string>-m</string><string>netwatch</string></array>
+    <array><string>$PY</string><string>-m</string><string>$module</string></array>
     <key>WorkingDirectory</key><string>$DIR</string>
     <key>EnvironmentVariables</key>
     <dict><key>PYTHONUNBUFFERED</key><string>1</string></dict>
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>30</integer>
-    <key>StandardOutPath</key><string>$LOG_DIR/netwatch.log</string>
-    <key>StandardErrorPath</key><string>$LOG_DIR/netwatch.log</string>
+    <key>StandardOutPath</key><string>$LOG_DIR/$module.log</string>
+    <key>StandardErrorPath</key><string>$LOG_DIR/$module.log</string>
 </dict>
 </plist>
 EOF
     for _ in 1 2 3 4 5; do              # bootout returns before the old one has gone
-        launchctl bootstrap "gui/$(id -u)" "$NW_PLIST" 2>/dev/null && break
+        launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null && break
         sleep 2
     done
-    launchctl print "gui/$(id -u)/$NW_LABEL" >/dev/null || { echo "could not start $NW_LABEL"; exit 1; }
-    echo "Installed network display $NW_PLIST. Log: $LOG_DIR/netwatch.log"
+    launchctl print "gui/$(id -u)/$label" >/dev/null || { echo "could not start $label"; exit 1; }
+    echo "Installed the $what display $plist. Log: $LOG_DIR/$module.log"
 }
 
 ensure_venv() {
@@ -246,7 +253,10 @@ EOF
         install_homekit_watchdog
         ;;
     netwatch)
-        install_netwatch
+        install_display netwatch "$NW_LABEL" "$NW_PLIST" network
+        ;;
+    minions)
+        install_display minions "$MN_LABEL" "$MN_PLIST" minions
         ;;
     restart)
         if [ -f "$DAEMON_PLIST" ]; then sudo launchctl kickstart -k "system/$LABEL"
@@ -268,8 +278,9 @@ EOF
         if [ -f "$HK_PLIST" ]; then launchctl bootout "gui/$(id -u)/com.jarvis.homekit" 2>/dev/null || true; rm -f "$HK_PLIST"; fi
         if [ -f "$HKW_PLIST" ]; then launchctl bootout "gui/$(id -u)/$HKW_LABEL" 2>/dev/null || true; rm -f "$HKW_PLIST"; fi
         if [ -f "$NW_PLIST" ]; then launchctl bootout "gui/$(id -u)/$NW_LABEL" 2>/dev/null || true; rm -f "$NW_PLIST"; fi
+        if [ -f "$MN_PLIST" ]; then launchctl bootout "gui/$(id -u)/$MN_LABEL" 2>/dev/null || true; rm -f "$MN_PLIST"; fi
         echo "uninstalled"
         ;;
     *)
-        sed -n '2,13p' "$0"; exit 1 ;;
+        sed -n '2,14p' "$0"; exit 1 ;;
 esac

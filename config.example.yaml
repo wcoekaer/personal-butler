@@ -481,6 +481,24 @@ hud:
     identity: ~/.ssh/id_ed25519
     path: /var/www/example/jarvis
 
+# Minions display: a third wall display, for your Claude and Codex sessions on all your machines (the minions/ folder).
+# A service of its own: ./install.sh minions. It only reads the files both tools keep, and the process list.
+# HUD_TOKEN and HUD_REMOTE_KEY are shared with the other displays.
+minions:
+  enabled: false
+  port: 8794
+  machines:                        # without ssh: this Mac. With it: a name from ~/.ssh/config, signing in without a password
+    - {name: This Mac}
+    - {name: build, ssh: build.example.com}
+    # - {name: lab, ssh: me@lab.example.com, identity: ~/.ssh/id_ed25519}    # needs python3 (3.9 or newer)
+  # accounts: {me@example.com: Work, 0a1b2c3d: Codex private}    # your own names for subscriptions: e-mail or start of the id
+  # watched_seconds: 4 / idle_seconds: 30                        # how often machines are asked, and the page is uploaded
+  remote:                          # a web folder of its own, beside the other displays'
+    enabled: false
+    host: www.example.com
+    identity: ~/.ssh/id_ed25519
+    path: /var/www/example/minions
+
 # Apple Home / Siri: the assistant appears in the Home app as a switch. "Hey Siri,
 # turn on Hearth Update" runs the briefing immediately (it switches itself off).
 # Pairing code is logged on first start (or set pincode: "123-45-678").

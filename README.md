@@ -84,6 +84,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # install.s
 ./install.sh context                          # calendar / reminders / mail helper (optional)
 ./install.sh homekit-bridge                   # Apple Home -> MQTT bridge + its watchdog (optional, section 7)
 ./install.sh netwatch                         # network display for a UniFi network (optional, section 10)
+./install.sh minions                          # minions display for your Claude and Codex sessions (optional, section 10)
 ```
 
 After changing `config.yaml` or the code: `./install.sh restart`.
@@ -138,6 +139,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `overnight` | the window (`from`/`to`) the 07:00 overnight recap covers |
 | `hud` | wall display: port, refresh, remote publishing, `music`, `camera_shots` (a picture of each person alert), `radar_map` (satellite picture under the radar) |
 | `netwatch` | the network display, a second wall display with its own service: port, home services to watch, alert thresholds, remote publishing (section 10) |
+| `minions` | the minions display, a third one: the machines your Claude and Codex sessions run on, names for your subscriptions, remote publishing (section 10) |
 | other | `log_file`, `archive_dir` (briefing scripts), `context_file`, `memory_count`, `flourish_probability`, `failure_message` |
 | `alerts`, `alert_homepods` | real-time alert rules (section 6) |
 
@@ -557,6 +559,7 @@ briefings, in the dashboard, and through `./jarvis forecast`.
 
 **Persistent conditions.** Each rule watches a specific MQTT topic or wildcard and a JSON
 | `com.jarvis.netwatch` | the network display (LaunchAgent, kept alive; `netwatch.log`) |
+| `com.jarvis.minions` | the minions display (LaunchAgent, kept alive; `minions.log`) |
 `field`, with one of `equals`, `above`, or `below`. `for_minutes` controls the sustained
 duration before speech, `clear_minutes` debounces recovery, and `repeat_minutes` controls
 follow-ups (zero means once per episode). Numeric rules support `hysteresis`.
@@ -689,6 +692,55 @@ Apple's HomeView has no third-party SDK or App Store (launch, Nov 2026): third-p
 content comes only from a paired iPhone (small widgets, CarPlay audio/video apps). The
 display is therefore a web page; check that HomeView's Safari keeps it on screen.
 
+### Minions display
+
+`minions/` is a third wall display, for whoever runs so many Claude Code and Codex sessions, on so many
+machines, that it is hard to keep track of them. It answers three questions: who is waiting for me, what is
+everybody doing, and how long will my subscriptions last. It is a service of its own, like the network display.
+
+![Minions display, rendered with demo data](docs/minions.png)
+
+*The minions display at 1920×1080, rendered with demo data.*
+
+- **The stage:** every machine is a platform, and every open session a robot on it. A round orange one is
+  Claude, a six-sided violet one is Codex. At work it types; when it is done it waves; when it asks you
+  something it calls in amber; while a command it started runs, a ring turns above it; after 12 hours without
+  you it sleeps. Small drones around it are its helpers (subagents). The dots that come down from Claude and
+  Codex are tokens, more of them for more tokens. The rim of a platform shows the load of the machine. The
+  display goes round and lets everybody say what they are doing. Point at a robot to hold that, or click it.
+- **Your turn:** questions first, then what is done, with the last words of each. Sessions untouched for 12 hours
+  are listed as parked, and those that were closed in the last two days follow below.
+- **At work:** project, machine, model, what it does right now and for how long, helpers, tokens today, context
+  size, processor use. A session that has written nothing for 20 minutes gets a remark.
+- **One session up close** (click it anywhere): all of the above, what you asked, its last words, and the command
+  that opens it again in a terminal, over SSH when it lives elsewhere.
+- **Limits:** every subscription apart, also when you switch between accounts: how much is used, where it is in
+  use, when it resets, and whether it lasts until then at this pace. The notch on the bar is how much of the time is over.
+- **Tokens** per day, project and 10 minutes, and who used them. Counted are new tokens (input read for the first
+  time, and output); what came from the cache is shown apart, because it is thirty times as much.
+- **Machines:** load, memory, fullest disk, the desktop apps, and programs that closed sessions left running.
+
+Set it up:
+
+1. Every other machine needs `python3` (3.9 or newer) and an SSH login without a password. Nothing is installed there.
+2. Fill in `minions:` in `config.yaml`. `.venv/bin/python -m minions --once` asks every machine once and prints the result.
+3. `./install.sh minions` (run it again after a change to the settings or the code).
+
+- **Local, live:** `http://<this-mac>:8794/?token=<HUD_TOKEN>`.
+- **Remote:** with `minions.remote.enabled`, as for the network display: a web folder of its own, and the same key,
+  `https://<host>/<path>/#k=<HUD_REMOTE_KEY>`. While someone looks, machines are asked every 4 seconds, otherwise every 30.
+
+How it knows, and what it cannot know:
+
+- `minions/probe.py` runs on each machine for as long as the connection lasts. It reads the session files and
+  transcripts under `~/.claude` and `~/.codex` and the process list, never your sign-ins, and it writes nothing. These
+  files are not a documented interface: an update of Claude Code or Codex can change them. (Developed with Claude Code 2.1.356.)
+- Codex notes its limits with every answer. Claude Code reads them when a session starts; until the next one, the
+  display moves the figure on with the tokens used since, and says "about".
+- An account's limits are known only while it is in use. After you switch, the last figures stay until they expire.
+- Conversations in the Claude and ChatGPT apps are not kept in readable form on the Mac. The display shows that the
+  apps are open, and the coding sessions started in them.
+
 ### Native iPhone and iPad companion
 
 Open [ios/Jarvis.xcodeproj](ios/Jarvis.xcodeproj) in Xcode, select the **Jarvis** scheme and run on an iOS 17 or newer simulator. For a physical device, set your signing team on both Jarvis and JarvisShare. Choose an available app bundle identifier, its matching .Share child identifier, and a registered App Group shared by both targets. Set JARVIS_APP_GROUP to that group in project Build Settings. The project includes the sources, assets and shared scheme.
@@ -798,6 +850,10 @@ Set it up:
   setup code). The repo has only `.env.example` and `config.example.yaml`.
 - **Wall display:** the remote copy is encrypted end to end. The local one needs
   `HUD_TOKEN`.
+- **Minions display** (`minions`): its snapshot holds titles of sessions, the start of your last message and of the
+  last answer, commands, folder names, and the e-mail addresses of your subscriptions. Whatever looks like a password, key
+  or token is cut out on the machine itself, before it is sent; that is a filter for known forms, not a guarantee. The remote copy is
+  encrypted like the other displays', with the same key: who can open one can open all. The local one needs `HUD_TOKEN`.
 - **Radar map** (`hud.radar_map`): one request to the imagery service carries the home
   position. The picture stays on the Mac and, encrypted, on the web server.
 - **Camera pictures** (`hud.camera_shots`): kept for `keep_minutes` only, on the Mac under

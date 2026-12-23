@@ -120,15 +120,17 @@ class Remote:
     """The web folder. One SSH connection is kept open, so an upload costs next to nothing.
 
     Each upload first asks when the previous snapshot was last read: if a browser fetched it,
-    someone is watching, and the service goes live (the gateway's event stream, quick uploads)."""
+    someone is watching, and the service goes live (the gateway's event stream, quick uploads).
+    The minions display (minions/) publishes its own page with it."""
 
-    def __init__(self, cfg: dict, key: str):
+    def __init__(self, cfg: dict, key: str, source: Path = PAGE, name: str = "netwatch"):
         self.cfg, self.key, self.page = cfg, key, ""
+        self.source, self.name = source, name
         self.read_at = 0.0
 
     def command(self, script: str) -> List[str]:
         cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "LogLevel=ERROR", "-o", "ServerAliveInterval=15",
-               "-o", "ControlMaster=auto", "-o", "ControlPersist=180", "-o", "ControlPath=" + os.path.expanduser("~/.ssh/netwatch-%C")]
+               "-o", "ControlMaster=auto", "-o", "ControlPersist=180", "-o", "ControlPath=" + os.path.expanduser("~/.ssh/%s-%%C" % self.name)]
         if self.cfg.get("identity"):
             cmd += ["-i", os.path.expanduser(self.cfg["identity"])]
         if self.cfg.get("user"):
@@ -152,7 +154,7 @@ class Remote:
     async def push(self, status: dict) -> None:
         from hud import encrypt_bytes           # same format and key as the house display; gzip: a fifth of the size
 
-        html = PAGE.read_bytes()
+        html = self.source.read_bytes()
         digest = hashlib.sha1(html).hexdigest()
         if digest != self.page:
             await self.put("index.html", html)
@@ -661,7 +663,8 @@ class Watch:
         tmp.replace(self.history_file)
 
 
-def make_app(watch: Watch, token: str):
+def make_app(watch: Any, token: str, page: Path = PAGE):
+    """The page, its data and a WebSocket. `watch` has status() and local_clients."""
     from aiohttp import WSMsgType, web
 
     def allowed(request) -> bool:
@@ -670,7 +673,7 @@ def make_app(watch: Watch, token: str):
     async def index(request):
         if not allowed(request):
             return web.Response(status=401, text="Add ?token=... to the address (HUD_TOKEN in .env).")
-        html = PAGE.read_text().replace("<!--SOURCE-->", '<script>window.NETWATCH_SOURCE = "ws";</script>')
+        html = page.read_text().replace("<!--SOURCE-->", '<script>window.NETWATCH_SOURCE = "ws";</script>')
         resp = web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
         if token and request.query.get("token") == token:
             resp.set_cookie("jarvis_hud", token, max_age=365 * DAY, httponly=True, samesite="Strict")

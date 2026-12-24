@@ -26,6 +26,15 @@ background service and:
 - **Questions.** "What happened at two o'clock?" gets an answer put together from the cameras, doors, locks, drones,
   packages and new devices on the network.
 - **Lockdown.** One switch locks every lock, checks the sensors, says what is still open, and watches until you end it.
+- **It knows whether you are home.** Nobody home: it texts instead of talking to an empty house. Back home: a short summary of
+  what happened.
+- **It learns what is normal.** The routine at your cameras stays quiet; somebody in the driveway at three in the morning does not.
+- **It sees who or what is there.** "UPS is here with two boxes", a car that was never here before, a deer in the meadow. License
+  plates never leave the house.
+- **Wildfire plan.** Fires, wind, air, closed roads, the house battery and which car to take, as one plan.
+- **It knows the cars.** Every trip and charge goes into a log. It reminds you to plug in when tomorrow usually asks for more, and says so
+  when a window is open and rain is coming.
+- **Lights.** They light the way out during a smoke alarm at night, and make an empty house look lived in.
 - **Takeover.** When something serious happens, every wall display cuts to the same scene while it is spoken.
 - **Special briefings.** There's a 7:00 overnight security recap, a 21:00 energy summary,
   a 22:00 security sweep and a Sunday weekly recap.
@@ -144,6 +153,12 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `email_reports` | email a briefing's audio (`to`, `broadcasts`, `format`) after it plays |
 | `infrastructure` | daily patch check of your servers over SSH, mailed each morning and shown on the HUD; with `update.enabled`, then cleans up and updates them (packages and Ksplice, never a reboot) and mails what was done (section 5) |
 | `sms` | text alerts by SMS through ClickSend (`to`, filters, cost guards; section 6) |
+| `presence` | is somebody home: phones to look for, the summary when you are back, which speakers are near what (section 6) |
+| `normal` | how much history makes something usual or unusual at a camera (section 6) |
+| `sight` | cameras whose pictures may be looked at, the model, limits per hour and day (section 6) |
+| `lights` | the way out during a smoke alarm, and the lived-in lights (section 6) |
+| `cars` | the Tesla trip log, habits and reminders (section 6) |
+| `wildfire` | the wildfire plan: distances for "watch" and "get ready" (section 6) |
 | `foresight` | the short text before you think to ask: at most two a day, each with its reason (section 6) |
 | `gatekeeper` | the lockdown: countdown, locks to leave alone, doors that may be open (section 7) |
 | `pandemonium` | "What do my agents need?" and a spoken yes or no to your Claude and Codex sessions (section 7) |
@@ -175,7 +190,7 @@ Prompt placeholders: `{assistant_name} {date} {time} {weekday} {part_of_day} {lo
 | **Wildfires** | `feeds.wildfires` | NIFC WFIGS current incidents (public ArcGIS, includes CAL FIRE incidents). CAL FIRE's own API blocks automated clients. |
 | **IQAir** | `feeds.outdoor_air` | free Community plan: 10,000 calls/month; polled every 30 min (~1,450/month); credited as IQAir when spoken |
 | **UniFi Protect NVR** (separate console) | `feeds.protect_nvr` | The NVR's own Integration API (`PROTECT_NVR_API_KEY`, GET only, every minute): its cameras, sensors and lights. One disconnected for `offline_minutes` is announced (daytime rules) and listed in briefings and on the HUD with low sensor batteries. Sensor temperature/humidity are handed to the MQTT state as `/unifi/protect/<MAC>/temperature` and `/humidity`, so `mqtt.topics` specs and their alert ranges work for sensors on the NVR (`readings: false` turns that off) |
-| **Lutron RadioRA 2** lights | `feeds.lutron` | The main repeater on your own network: its layout over HTTP and its text protocol over Telnet. Which lights are on, live; ask "what lights are on?", see the rooms on the display, and hear in the evening update about outdoor or garage lights that have been on since the afternoon (`left_on`). It only reads: relays are never counted as lights, and `ignore` leaves out other outputs, such as inverter switches |
+| **Lutron RadioRA 2** lights | `feeds.lutron` | The main repeater on your own network: its layout over HTTP and its text protocol over Telnet. Which lights are on, live; ask "what lights are on?", see the rooms on the display, and hear in the evening update about outdoor or garage lights that have been on since the afternoon (`left_on`). Relays are never counted as lights, and `ignore` leaves out other outputs, such as inverter switches. Only lights named in `may_switch` can be moved (section 6, Lights) |
 | **OpenWeather** | `feeds.rain_nowcast` | One Call minute-by-minute precipitation: "rain in about 20 minutes" (`lead_minutes`, `threshold_mm_per_hour`); ~144 calls/day. The `rain-soon` rule speaks 07:00–21:00 only; overnight rain stays in the briefing and on the HUD |
 | **EcoFlow power station** | `feeds.ecoflow` | EcoFlow Developer API (signed requests): charge, AC in/out, solar, extra batteries, fault codes. Announces AC input lost/restored, a new fault code (once per code; a code that drops in and out of the API doesn't re-alert), and charge crossing `thresholds`. `acknowledged_faults` (field: code) hides a checked, latched code. |
 | **NASA FIRMS** | `feeds.satellite_fires` | VIIRS (NOAA-20/21) and MODIS fire detections in a box around home; US data arrives within minutes of a satellite pass. New detections within `alert_miles` are announced, one per area per 12 h; within `watch_miles` they're in briefings and on the HUD. Free key: 5,000 requests/10 min. |
@@ -362,7 +377,7 @@ speaks it on `alert_homepods` (or the rule's `homepods`/`volume`). Optional filt
 `types`, `cameras`, `ports`, `threshold`, `severities`, `events`/`exclude_events` (event names, e.g. NWS),
 `max_miles`, `hours`, and
 `accessory`/`room`/`characteristic`/`text` for HomeKit events. `cooldown_minutes` applies
-per rule. Phrases without per-event placeholders are synthesized once and cached
+per rule. `sms: false` keeps a rule from texting; `sms: away` texts only when nobody is home. Phrases without per-event placeholders are synthesized once and cached
 (`~/Library/Caches/jarvis/alerts/`), so they play within a couple of seconds. Alerts never
 cut into a briefing: playback is serialized. Every spoken alert is logged to
 `~/Library/Logs/jarvis/alerts.jsonl`, which feeds the weekly recap. Rules marked
@@ -402,6 +417,11 @@ cut into a briefing: playback is serialized. Every spoken alert is logged to
 | `cloud_outage` | cloud status pages | `{provider} {title}` |
 | `earthquake`, `earthquake_urgent` | USGS | `{magnitude} {distance} {direction} {place}` |
 | `wildfire` | NIFC | `{fire} {distance} {direction} {acres} {county}` |
+| `wildfire_plan` | the wildfire plan (below) | `{text}` |
+| `delivery`, `unknown_car` | what a camera saw (below) | `{company} {looks} {camera} {text}` |
+| `wildlife`, `predator` | what a camera saw | `{animal} {camera} {text}` |
+| `car_charge`, `car_open`, `car_house`, `car_sun`, `car_moving` | the cars (below) | `{vehicle} {text}` |
+| `unusual` | what is normal (below) | `{camera} {text}` |
 | `air_quality` | IQAir | `{aqi} {band} {pollutant}` |
 | `flight_restriction` | airspace server | `{restriction} {where} {until}` |
 | `low_aircraft`, `aircraft_loiter` | airspace server | `{aircraft} {altitude} {distance} {direction} {minutes}` |
@@ -421,6 +441,80 @@ calendar around now, and how often the same thing happened in a day. One short m
 - `judgment.pictures` names cameras whose picture may go along to the model, so the line can say "a driver with two
   boxes". That sends the picture to your LLM provider; cameras that are not named are never sent. It is told not to say
   or guess who somebody is.
+
+### Presence: is somebody home?
+
+With `presence.enabled`, Jarvis asks your UniFi gateway once a minute which clients are on the Wi-Fi (`presence.py`; read only, the
+same login as the network display's). One of `presence.phones` there means somebody is home; all of them gone for `away_minutes`
+means nobody is. A light button pressed on the wall counts as well (`feeds.lutron`).
+
+- **Nobody home:** only `urgent` alerts are spoken. Everything else is texted as before, and a briefing is mailed but not played.
+- **Back home:** after two minutes, one to three sentences about what happened in the meantime, if anything did.
+- **At home:** with `presence.rooms`, a normal alert plays only on the speakers near you: the room of the last light button of the
+  past half hour, else the access point your phone uses. A place that is not listed means all speakers.
+- When the gateway can't be read, everything works as if somebody were home.
+
+### What is normal
+
+With `normal.enabled`, every person or vehicle on a camera is compared with the last six weeks in the journal (`normal.py`): on how
+many days did the same thing happen within an hour of this time? Weekdays count with weekdays once there are enough of them.
+
+- On most days: usual. An alert rule with `usual: hold` stays silent then, while somebody is home.
+- On almost none: unusual. The alert says so, and a camera without a rule of its own is mentioned too (kind `unusual`).
+- A camera needs `min_days` (14) of history first. Until then nothing is held back.
+
+### Sight: who or what is it?
+
+With `sight.enabled`, a person, vehicle or animal on one of `sight.cameras` makes Jarvis take one picture and look (`sight.py`).
+A person alert waits a few seconds for it, so the line can be "UPS is in the driveway with two boxes". Deliveries, wild animals and
+cars that were never here before are alerts of their own; everything it saw goes into the timeline, for questions and for the summary
+when you are back. A gateway camera gives its picture over MQTT; a camera on a separate NVR (`feeds.protect_nvr.detections`) through the NVR.
+
+- **License plates stay in the house.** `helpers/look` runs on the Mac and makes a small copy in which every text that is not a
+  delivery company's name is blacked out. Every picture also gets a strip with a known word; if the reader doesn't find that word, it is
+  blind, and nothing is sent. Plate-like words in the answer are removed as well.
+- **Known cars** (`sight.car_cameras`): Protect reads plates on its own console. Jarvis keeps only a keyed hash of them, and learns the
+  cars of the last four weeks at its first start, so your regulars are not strangers.
+- **People** get a name only when you gave that face a name in Protect. The model is told never to describe looks or guess who it is.
+- It needs macOS and the Swift compiler (Xcode or its command line tools); the helper is built at its first use.
+
+### Lights
+
+Three things may switch lights (`lights.py`), and only the lights named in `feeds.lutron.may_switch`. Relays, shades and fans, and anything
+in a garage or called inverter, charger, plug or outlet, are refused in the code, also when somebody adds them to that list.
+
+- **The way out** (`lights.way_out`): a smoke or carbon monoxide alarm while it is dark turns these on, all at once. They stay on.
+- **Lived in** (`lights.lived_in`): nobody home for an hour and dark: one or two of these are on, others every hour or so, until about
+  `until`. Every evening is different. A light that was on already, or that somebody changed, is left alone. When you come home, what is on
+  stays on.
+
+- **Welcome** (`lights.welcome`): somebody comes home in the dark after at least half an hour: these go on, and off again after 20 minutes
+  unless somebody touched them. Between 23:00 and 06:00 a car has to be back as well, because a sleeping phone can look like one that left.
+
+### The cars
+
+With `cars.enabled`, Jarvis reads the Tesla data that is already on the broker (`cars.py`, topics `teslaapi/vehicle_data_*`). It only reads:
+nothing is ever sent to a car.
+
+- **Log:** every trip (times, miles, battery used) and every charge goes into the timeline. Ask "how far did I drive yesterday?"; the
+  weekly recap has the totals. The data has no position, so the log doesn't say where a car went.
+- **Habits:** after two weeks it knows on which weekdays a car is used, when it usually leaves and how far it goes.
+- **Reminders:** not plugged in at `remind_at` with less than tomorrow usually asks; a door, trunk or window open while nobody is in the car,
+  at once when rain is coming; unlocked away from home; charging while the house battery is low; a full house battery with sun to spare.
+- **At night:** a car that leaves home while a phone of `presence.phones` stays there is an urgent alert.
+- **Home or not** comes from the Wi-Fi (`cars.wifi`, needs `presence`). A parked car sleeps and may show up there only once a day, so Jarvis
+  learns each car's rhythm for a week; until then a car that is out of sight is "unknown", not "away". The wildfire plan uses it too: it doesn't send you to a car that isn't
+  there without saying so. With a car on the road, the house counts as empty after four minutes instead of fifteen.
+
+### Wildfire plan
+
+"What's the wildfire plan?" (`./jarvis ask` has no live feeds; use the question address, the console or the Siri switch) gets one plan
+(`wildfire.py`): the nearest fire, whether the wind blows from it toward the house, the air, closed roads within ten miles, the house
+battery, and which car to take by its range. Code makes it from readings, no model, and it says what is unknown.
+
+It speaks up by itself (`wildfire_plan`) when a fire is within `ready_miles` (twice that with the wind toward the house), and when an
+alert of the last twelve hours is about an evacuation. It doesn't know your evacuation zone and never says that it is safe to stay: the
+county decides.
 
 ### Takeover: every screen shows the same scene
 
@@ -525,6 +619,7 @@ own Siri name:
 | Hearth Quiet | no scheduled updates or non-urgent alerts until switched off or `quiet_until` |
 | Hearth Lockdown | locks the house and watches it until you turn it off (below) |
 | Hearth Agents | says what your Claude and Codex sessions wait for (below) |
+| Hearth Wildfire | says the wildfire plan (section 6) |
 | Hearth Approve, Hearth Refuse | says yes or no to the question that was just read to you |
 
 New switches go at the end of `homekit.switches`; Apple Home picks them up after a restart, without pairing again.
@@ -1046,6 +1141,12 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
 - **Oracle Cloud alerts:** `helpers/oci_alerts_setup.py` only creates topics, alarms, event rules and
   announcement subscriptions; it reads nothing from machines or databases. The alert address you give it is
   stored in OCI (the email subscriptions). Names of firing resources reach the display and its remote page.
+- **Sight** (`sight`, off unless enabled): one picture per look goes to your LLM provider, only from the cameras you name, with license
+  plates and other text blacked out on the Mac first; it asks the provider not to store it. Jarvis keeps the description, not the picture.
+- **Cars** (`cars`, off unless enabled): trips and charges are in the journal on the Mac, without places. They reach your LLM provider
+  when you ask about them, and in the weekly recap.
+- **Presence** (`presence`, off unless enabled): when somebody came home or left is in the journal on the Mac. It is not on the displays or
+  their remote pages. The summary for coming home is worded by your LLM provider from the events in between.
 - **Questions** (`ask`): the timeline of the time you ask about goes to your LLM provider with the question: camera
   and accessory names, doors, times and what was said, no pictures.
 - **Foresight** (`foresight`, off unless enabled): titles of your calendar entries and reminders of the next 18 hours go to your LLM

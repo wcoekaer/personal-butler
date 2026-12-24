@@ -183,7 +183,8 @@ mqtt:
     topic: /unifi/protect/+/telemetry
     ignore_wan: [WAN4]         # WAN ports count as offline only on link loss; reachability comes from mqtt.internet
     detection_window_minutes: 30
-    detection_types: [person]   # ignore animals, vehicles, audio events
+    detection_types: [person]   # what briefings count; not animals, vehicles, audio events
+    # notice_types: [vehicle, animal]   # also passed on as events, for sight: and normal:
     # Cameras on the NVR send no person detections, only plain motion events.
     # Listed cameras report those as "motion" (see the nvr-motion alert).
     motion_cameras: [Exterior Garage Door, NVR camera, NVR camera, NVR camera, NVR camera]
@@ -351,10 +352,15 @@ feeds:
     poll_seconds: 60
     offline_minutes: 5         # announce a camera/sensor/light disconnected this long
     readings: true             # sensor temperature/humidity -> /unifi/protect/<MAC>/... for mqtt.topics specs
-  # lutron:                    # Lutron RadioRA 2: which lights are on (LUTRON_USERNAME, LUTRON_PASSWORD); it only reads
+    # detections:                # what these cameras notice, live from the NVR's event stream
+    #   cameras: [Meadow, Garage Side]
+    #   types: [person, vehicle, animal]
+  # lutron:                    # Lutron RadioRA 2: which lights are on (LUTRON_USERNAME, LUTRON_PASSWORD)
   #   host: 192.168.1.30         # the main repeater
   #   poll_seconds: 120          # changes arrive by themselves; this is the check on them
   #   ignore: ["Shed/Charger*", "Attic/Plug*"]   # "Room/Name" of outputs that are not lights
+  #   may_switch: [Hallway/Step Lights, Entry/Recessed, Kitchen/Recessed, Living Room/Recessed, Office/Recessed]   # nothing else can be
+  #                              # moved; relays and anything in a garage, or called inverter, charger or plug, never (lights:)
   #   left_on:                   # the evening update mentions these when they have been on for `hours`
   #     areas: [Garage, Front Door, Landscape, "* Porch"]
   #     hours: 5
@@ -584,6 +590,7 @@ homekit:
     # - {name: Hearth Agents, type: agents}           # needs pandemonium.enabled, like the next two
     # - {name: Hearth Approve, type: approve}
     # - {name: Hearth Refuse, type: refuse}
+    # - {name: Hearth Wildfire, type: wildfire}       # says the wildfire plan
   quiet_until: "07:00"
   # homepods: [Kitchen]        # where on-demand briefings play (default: the broadcast's)
   port: 51826
@@ -635,6 +642,76 @@ homekit:
 #   max_wait_seconds: 9
 #   # model: gpt-5.5             # default: llm.model
 
+# Presence: is somebody home? One of these phones on the Wi-Fi of the UniFi gateway (login as for netwatch:; read only), or a light
+# button pressed on the wall (feeds.lutron). Nobody home: only urgent alerts are spoken, texts still go out, briefings are only
+# mailed. Back home: a short summary of what happened. Gateway not readable: everything as if somebody were home.
+# presence:
+#   enabled: true
+#   phones: [iPhone]             # names or host names of phones, as UniFi lists them; any one of them counts
+#   away_minutes: 15             # gone this long before the house counts as empty (phones sleep)
+#   catch_up: true
+#   catch_up_after_minutes: 45   # away at least this long
+#   catch_up_wait_seconds: 120   # time to come in first
+#   catch_up_from: "07:00"
+#   catch_up_to: "22:00"
+#   rooms:                       # which speakers are near an access point or a room with a light keypad; others: all speakers
+#     Living Room: [LivingHP]
+#     Upstairs AP: [PrimaryHP]
+
+# What is usual at this time of day, learned from weeks of camera detections in the journal. An alert rule with `usual: hold`
+# stays silent for the routine while somebody is home; what almost never happens at that hour is said (alert kind `unusual`).
+# normal:
+#   enabled: true
+#   days: 42                     # how far back it looks
+#   min_days: 14                 # a camera needs this many days first
+#   usual_from: 0.6              # on this share of the days: usual
+#   unusual_to: 0.03             # on no more than this: unusual
+
+# What a camera saw: a delivery, a car that was never here, a deer. Takes one picture, hides every license plate on this Mac
+# (helpers/look; when that fails nothing is sent), and asks the model what is in it. That sends the picture to your LLM provider.
+# sight:
+#   enabled: true
+#   model: gpt-5.5             # default: llm.model
+#   cameras: [Driveway, Entry, Meadow]   # outdoors; think twice before you name a room
+#   cars_in_view: [Driveway]       # usually a car in the picture: always the smallest copy
+#   car_cameras: [Driveway]      # gateway cameras that read plates: tells cars that were here before from new ones
+#   min_seconds: 90              # per camera
+#   max_per_hour: 25
+#   max_per_day: 150
+
+# Lights. Only the ones in feeds.lutron.may_switch can be moved at all.
+# lights:
+#   way_out:                     # a smoke or carbon monoxide alarm while it is dark: these go on and stay on
+#     lights: [Hallway/Step Lights, Entry/Recessed]
+#   lived_in:                    # nobody home and dark: one or two of these are on, others every hour or so, until bedtime
+#     enabled: true
+#     after_minutes: 60
+#     until: "22:45"             # give or take 20 minutes, different every day
+#     level: 60
+#     lights: [Kitchen/Recessed, Living Room/Recessed, Office/Recessed]
+#   welcome:                     # somebody comes home in the dark: on, and off again after 20 minutes unless somebody touched them
+#     minutes: 20
+#     level: 80
+#     lights: [Entry/Recessed]
+
+# The cars: trips, charges and habits, from the Tesla data in mqtt.topics (teslaapi/vehicle_data_*). Read only; nothing is sent to a car.
+# cars:
+#   enabled: true
+#   wifi: {Rover: Tesla_Model_Y}   # name of the car: its name on the Wi-Fi, or its MAC address; tells whether it is home
+#   remind_at: "20:00"           # at home, not plugged in, and too little for what tomorrow usually asks
+#   low_percent: 40              # always worth a reminder below this
+#   open_minutes: 15             # a door, trunk or window open this long (at once when it rains or will soon)
+#   house_battery_low: 40        # say so when a car charges while the house battery is below this
+#   sun_to_spare_kw: 4           # house battery full and this much left over: a good time to plug in
+
+# Wildfire plan: fires, wind, air, closed roads, house battery and which car to take, as one plan. Ask for it, or use a Siri
+# switch (type: wildfire). Said by itself when a fire comes close or an evacuation notice arrives.
+# wildfire:
+#   enabled: true
+#   watch_miles: 25
+#   ready_miles: 8               # twice this with the wind blowing toward the house
+#   car_miles: 60                # how far the car has to get you
+
 # Real-time alerts, spoken as soon as the event arrives (between the regular
 # updates). kinds: detection (types: person, vehicle, package, doorbell ring...;
 # cameras: names or ids), wan_offline, wan_online (ports: [WAN2]...), alarm.
@@ -646,6 +723,7 @@ alerts:
     types: [person]
     cameras: [Battery Pad, Entry, Bedroom Hallway, Driveway]
     cooldown_minutes: 5        # per rule: at most one announcement per 5 minutes
+    # usual: hold                # the routine of the day stays quiet while somebody is home (normal:)
     messages:
       - "Pardon the interruption. Someone has been detected at the {camera} camera."
       - "A brief note, sir: there is someone at the {camera} camera."
@@ -853,6 +931,81 @@ alerts:
     cooldown_minutes: 0
     messages:
       - "An earthquake of magnitude {magnitude} has just been recorded {distance} {direction} of here, {place}."
+  # What a camera saw (sight:), what is out of the ordinary (normal:), and the wildfire plan (wildfire:).
+  # sms: away = text it only when nobody is home (presence:).
+  # - name: delivery
+  #   kind: delivery
+  #   cooldown_minutes: 60
+  #   hours: {from: "07:00", to: "21:00"}
+  #   sms: away
+  #   messages:
+  #     - "A delivery, sir: {company} is at the {camera} camera."
+  # - name: unknown-car
+  #   kind: unknown_car
+  #   cooldown_minutes: 10
+  #   hours: {from: "07:00", to: "21:00"}
+  #   sms: away
+  #   messages:
+  #     - "A car I have not seen before, {looks}, is at the {camera} camera."
+  # - name: wildlife
+  #   kind: wildlife
+  #   cooldown_minutes: 120
+  #   hours: {from: "07:00", to: "21:00"}
+  #   sms: false
+  #   messages:
+  #     - "A visitor of another kind: {animal}, at the {camera} camera."
+  # - name: predator
+  #   kind: predator
+  #   cooldown_minutes: 30
+  #   hours: {from: "06:00", to: "22:00"}
+  #   messages:
+  #     - "Do be careful, sir: {animal}, at the {camera} camera."
+  # - name: unusual
+  #   kind: unusual
+  #   cooldown_minutes: 30
+  #   messages:
+  #     - "This is out of the ordinary. {text}."
+  # - name: wildfire-plan
+  #   kind: wildfire_plan
+  #   urgent: true
+  #   cooldown_minutes: 0
+  #   messages:
+  #     - "Your attention, please. {text}"
+  # The cars (cars:). Trips and charges are only written down.
+  # - name: car-charge
+  #   kind: car_charge
+  #   cooldown_minutes: 0
+  #   hours: {from: "07:00", to: "21:30"}
+  #   sms: false
+  #   messages:
+  #     - "A thought for tomorrow, sir. {text}."
+  # - name: car-open
+  #   kind: car_open
+  #   cooldown_minutes: 0
+  #   hours: {from: "07:00", to: "22:00"}
+  #   sms: away
+  #   messages:
+  #     - "{text}, sir."
+  # - name: car-house
+  #   kind: car_house
+  #   cooldown_minutes: 240
+  #   hours: {from: "07:00", to: "22:00"}
+  #   sms: false
+  #   messages:
+  #     - "{text}, sir."
+  # - name: car-sun
+  #   kind: car_sun
+  #   cooldown_minutes: 240
+  #   hours: {from: "10:00", to: "15:00"}
+  #   sms: false
+  #   messages:
+  #     - "{text}, sir."
+  # - name: car-moving
+  #   kind: car_moving
+  #   urgent: true
+  #   cooldown_minutes: 10
+  #   messages:
+  #     - "Forgive me, sir, this seems urgent. {text}."
   - name: wildfire
     kind: wildfire
     cooldown_minutes: 0

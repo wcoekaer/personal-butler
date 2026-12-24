@@ -37,7 +37,7 @@ class Base(unittest.TestCase):
 
         async def refresh(j, cfg):
             self.remote.append((hud.current_focus() or {}).get("text"))
-        for target, name, value in ((hud, "clock", lambda: self.now), (hud, "refresh_remote", refresh),
+        for target, name, value in ((jarvis, "JOURNAL", None), (jarvis, "DESK", None), (hud, "clock", lambda: self.now), (hud, "refresh_remote", refresh),
                                     (hud, "build_status", lambda j, cfg, now=None: {"v": 1})):
             patch = mock.patch.object(target, name, value)
             patch.start()

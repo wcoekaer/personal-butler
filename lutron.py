@@ -7,8 +7,11 @@ The repeater offers two things on the home network:
     and every change in the house arrives by itself as "~OUTPUT,2,1,75.00".
 
 The same protocol also moves things, and some outputs are not lights: a repeater may switch inverters, or press the button
-of a garage door opener. So this module only reads. The one exception is pulse(), for garage.py: it takes a relay by
-its exact name and refuses anything the repeater does not list as a pulsed relay.
+of a garage door opener. So this module reads, with two exceptions:
+  - put(), for lights.py: sets a light that is named in `may_switch`. It refuses relays, shades and fans, whatever `ignore` leaves out,
+    and everything in a garage or with an inverter, a charger or a plug in its name, even when it is on that list;
+  - pulse(), for garage.py: takes a relay by its exact name and refuses anything the repeater does not list as a pulsed relay.
+A button pressed on a keypad on the wall is passed on too (on_press): somebody is in that room.
 """
 
 from __future__ import annotations
@@ -29,6 +32,9 @@ from feeds import Feed
 log = logging.getLogger("jarvis")
 
 RELAY = "CCO_PULSED"
+NEVER = re.compile(r"garage|inverter|charger|rf ?plug|outlet|relay|opener|pump|heater|\block\b", re.I)      # by name, never switched
+NOT_A_LIGHT = re.compile(r"CCO|SHADE|FAN|MOTOR|DRAPE|BLIND", re.I)                                          # by kind, never switched
+KEYPAD = "SEETOUCH_KEYPAD"
 SIGN_IN_S, ANSWER_S = 8.0, 4.0
 REFUSAL_S = 0.7             # a refused order is answered with ~ERROR within this time
 LAYOUT_DAYS = 1.0
@@ -62,6 +68,7 @@ class Link:
         self.writer = writer
         self.task = asyncio.ensure_future(self._listen(reader, writer))
         self.send("#MONITORING,5,1")     # tell this connection about every light that changes
+        self.send("#MONITORING,3,1")     # and about every button that is pressed
 
     async def _sign_in(self, reader, writer) -> None:
         await reader.readuntil(b"login: ")
@@ -114,6 +121,7 @@ class LutronLights(Feed):
         self.link = Link(str(cfg.get("host", "")), int(cfg.get("port", 23)), self.heard)
         self.waiting: Dict[int, asyncio.Event] = {}
         self.errors = 0
+        self.on_press: List[Callable[[str], None]] = []         # a keypad on the wall was used in this room
 
     # --- the layout ------------------------------------------------------------------------------------------
     async def fetch_layout(self, session) -> str:
@@ -126,7 +134,7 @@ class LutronLights(Feed):
             return await r.text()
 
     async def layout(self, session) -> None:
-        if self.state.get("outputs") and 0 <= time.time() - self.state.get("layout_at", 0) < LAYOUT_DAYS * 86400:
+        if self.state.get("outputs") and "keypads" in self.state and 0 <= time.time() - self.state.get("layout_at", 0) < LAYOUT_DAYS * 86400:
             return
         try:
             text = await self.fetch_layout(session)
@@ -136,14 +144,17 @@ class LutronLights(Feed):
             log.warning("lutron: the layout could not be renewed (%s); using yesterday's", type(e).__name__)
             self.state["layout_at"] = time.time()
             return
-        outputs = {}
+        outputs, keypads = {}, {}
         for area in ElementTree.fromstring(text).iter("Area"):
+            for d in area.findall("DeviceGroups//Device"):
+                if d.get("DeviceType") == KEYPAD:
+                    keypads[d.get("IntegrationID")] = area.get("Name") or ""
             for o in area.findall("Outputs/Output"):
                 outputs[o.get("IntegrationID")] = {"room": area.get("Name") or "", "name": o.get("Name") or "",
                                                    "kind": o.get("OutputType") or ""}
         if not outputs:
             raise RuntimeError("lutron: the layout lists no outputs")
-        self.state["outputs"], self.state["layout_at"] = outputs, time.time()
+        self.state.update(outputs=outputs, keypads=keypads, layout_at=time.time())
 
     def lights(self) -> Dict[str, dict]:
         ignore = [str(p) for p in self.cfg.get("ignore") or []]
@@ -178,6 +189,10 @@ class LutronLights(Feed):
             levels[m[1]] = {"level": level, "since": was["since"]}
             if int(m[1]) in self.waiting:
                 self.waiting[int(m[1])].set()
+        elif re.match(r"~DEVICE,\d+,\d+,3$", line):          # a button went down
+            room = (self.state.get("keypads") or {}).get(line.split(",")[1])
+            for listener in self.on_press if room is not None else []:
+                listener(room)
         elif line.startswith("~ERROR"):
             self.errors += 1
             log.warning("lutron: the repeater answered %s", line[:40])
@@ -213,7 +228,38 @@ class LutronLights(Feed):
                 and any(fnmatch.fnmatchcase(x["room"], str(p)) for p in c.get("areas") or [])]
         return ["- Outdoor or garage lights probably left on: " + ", ".join(left)] if left else []
 
-    # --- the one thing it can move -----------------------------------------------------------------------------
+    # --- what it can move ----------------------------------------------------------------------------------------
+    def switchable(self, name: str) -> str:
+        """The number of a light that may be switched; RuntimeError says why it may not."""
+        if name not in [str(x) for x in self.cfg.get("may_switch") or []]:
+            raise RuntimeError("%s is not in feeds.lutron.may_switch" % name)
+        found = [(i, o) for i, o in self.lights().items() if "%(room)s/%(name)s" % o == name]
+        if len(found) != 1:
+            raise RuntimeError("the Lutron repeater has no single light called %r" % name)
+        i, o = found[0]
+        if NEVER.search(name) or NOT_A_LIGHT.search(o["kind"]):
+            raise RuntimeError("%s is never switched" % name)
+        return i
+
+    def level(self, name: str) -> Optional[float]:
+        """How bright a light is now, or None when that is not known."""
+        found = [i for i, o in self.lights().items() if "%(room)s/%(name)s" % o == name]
+        have = (self.state.get("levels") or {}).get(found[0]) if len(found) == 1 and self.link.up else None
+        return have["level"] if have else None
+
+    async def put(self, name: str, level: float) -> float:
+        """Set one light to a level (0 to 100). Returns the level it was given: a lamp that can't be dimmed is on or off."""
+        i = self.switchable(name)
+        level = max(0.0, min(100.0, float(level)))
+        if self.lights()[i]["kind"].startswith("NON_DIM") and level:
+            level = 100.0
+        before = self.errors
+        self.link.send("#OUTPUT,%d,1,%.2f" % (int(i), level))
+        await asyncio.sleep(REFUSAL_S)
+        if self.errors != before:
+            raise RuntimeError("the Lutron repeater refused to set %s" % name)
+        return level
+
     async def pulse(self, name: str) -> None:
         """Press the relay called "Room/Name" once, as a push button would."""
         found = [i for i, o in (self.state.get("outputs") or {}).items() if "%(room)s/%(name)s" % o == name and o["kind"] == RELAY]

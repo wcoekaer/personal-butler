@@ -7,6 +7,12 @@ console and the address for a Siri Shortcut all reach the same thing:
   gate        the lockdown (gatekeeper.py)
   link        questions of the coding agents, and a spoken yes or no
   foresight   the short text before you think to ask (foresight.py), looked at every few minutes
+  presence    is somebody home (presence.py), and the summary when somebody comes back
+  normal      is this usual at this time of day (normal.py)
+  sight       what a camera saw (sight.py)
+  lights      the way out during a smoke alarm, and a house that looks lived in (lights.py)
+  cars        their trips, habits and reminders (cars.py)
+  wildfire    one plan from the fires, the wind, the air, the roads and the cars (wildfire.py)
 """
 
 from __future__ import annotations
@@ -20,10 +26,20 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+import camshots
+import cars
+import feeds as feedmod
 import foresight
 import gatekeeper
+import judgment
+import lights
+import normal
+import outside
 import pandemonium_link
+import presence
 import reconstruct
+import sight
+import wildfire
 from tap import TAP
 
 log = logging.getLogger("jarvis.desk")
@@ -80,6 +96,20 @@ class Desk:
         self.foresight = foresight.Foresight(cfg, j.JOURNAL, self.ask_model, self.text_message)
         if j.MQTT:
             j.MQTT.handlers[gatekeeper.RESULT] = self.gate.heard
+        self.gateway = None                                    # the UniFi gateway, read only (gateway_watch)
+        self.presence = presence.Presence(cfg, j.JOURNAL)
+        self.presence.on_change.append(self.came_or_went)
+        self.cars = cars.CarLog(cfg, j.JOURNAL, dict(getattr(getattr(j, "VEHICLES", None), "names", None) or {}))
+        self.presence.driving = self.cars.driving
+        self.presence.on_clients.append(self.cars.on_wifi)
+        self.normal = normal.Normal(cfg, j.JOURNAL)
+        own = cfg.get("sight") or {}
+        eyes = dict(llm, model=own.get("model") or llm.get("model"))
+        self.sight = sight.Sight(cfg, j.JOURNAL, self.picture, lambda prompt, jpeg: j.ask_json(prompt, eyes, jpeg, timeout=25), alerter.submit,
+                                 self.gateway_event)
+        spot = (cfg.get("feeds") or {}).get("home") or {}
+        sun = lambda when: outside.sun_altitude(float(spot["lat"]), float(spot["lng"]), when) if spot else 0.0     # unknown: never dark
+        self.lights = lights.Lights(cfg, j.JOURNAL, self.put_light, lambda name: self.lutron().level(name) if self.lutron() else None, sun)
 
     # --- what the parts need ------------------------------------------------------------------------------
     def start(self, job) -> asyncio.Task:
@@ -134,6 +164,198 @@ class Desk:
         if loop and self.alerter.sms.enabled:
             asyncio.run_coroutine_threadsafe(self.alerter.sms.deliver(body, "foresight"), loop)
 
+    # --- what happens around the house ----------------------------------------------------------------------------
+    def notice(self, ev: dict, now: dt.datetime) -> Optional[asyncio.Task]:
+        """Every event, before the alert rules. Writes into it whether it is usual (`usual`, `unusual`: why). Returns the look at the
+        camera's picture, when there is one."""
+        if lights.is_smoke(ev) and self.lights.way:
+            self.start(self.lights.alarm(ev, now))
+        if ev.get("kind") != "detection":
+            return None
+        try:
+            what, why = self.normal.verdict(ev, now)
+            if what:
+                ev[what] = why
+        except Exception as e:
+            log.warning("could not tell whether this is usual: %s", type(e).__name__)
+        return self.sight.notice(ev)
+
+    def lutron(self):
+        return (getattr(self.j, "FEEDS", None) or {}).get("lutron")
+
+    async def put_light(self, name: str, level: float) -> float:
+        feed = self.lutron()
+        if not feed:
+            raise RuntimeError("no lights: feeds.lutron is not set")
+        TAP.add("do", "light", "%s to %d%%" % (name, level))
+        return await feed.put(name, level)
+
+    async def picture(self, ev: dict) -> Optional[bytes]:
+        """What the camera that noticed something sees now. Kept in memory only."""
+        j = self.j
+        if ev.get("recorder"):
+            feed = (j.FEEDS or {}).get("protect_nvr")
+            return await feed.snapshot(ev["camera"]) if feed else None
+        mac = j.SHOTS.mac_for(ev) if j.SHOTS else None
+        if not mac:
+            return None
+        return await asyncio.to_thread(camshots.fetch_snapshot, self.cfg["mqtt"], j.SHOTS.topic.replace("{mac}", mac), 2.0, 8.0)
+
+    async def gateway_event(self, eid: str) -> dict:
+        if not self.gateway or not re.fullmatch(r"[0-9A-Za-z-]{8,64}", eid):
+            raise RuntimeError("no gateway")
+        return await self.gateway.get(sight.EVENT + eid)
+
+    async def known_cars(self) -> List[dict]:
+        """The vehicles of the last weeks, from the gateway's own records."""
+        end = int(time.time() * 1000)
+        out: List[dict] = []
+        for week in range(4):
+            until = end - week * 7 * 86400000
+            out += await self.gateway.get("%s?start=%d&end=%d&limit=500&types=smartDetectZone" % (sight.EVENT.rstrip("/"), until - 7 * 86400000, until))
+        return [e for e in out if isinstance(e, dict)]
+
+    async def gateway_watch(self) -> None:
+        """One read-only session with the UniFi gateway: which phones are here, and what it read of a car."""
+        if self.sight.enabled:                           # built now, not while the first visitor waits
+            self.start(asyncio.to_thread(sight.helper))
+        wants_cars = self.sight.enabled and self.sight.car_cameras
+        if not self.presence.enabled and not wants_cars:
+            return
+        import aiohttp
+        from netwatch import unifi
+
+        async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True), timeout=aiohttp.ClientTimeout(total=30)) as session:
+            self.gateway = unifi.Gateway(session, self.cfg.get("netwatch") or {})
+            if wants_cars:
+                self.start(self.learn_cars())
+            if self.presence.enabled:
+                await self.presence.run(self.gateway)
+            await asyncio.Event().wait()                 # keep the session for the cars
+
+    async def learn_cars(self) -> None:
+        while True:
+            try:
+                n = await self.sight.learn(self.known_cars)
+                if n:
+                    log.info("sight: %d cars were here in the last weeks", n)
+                return
+            except Exception as e:
+                log.warning("sight: the cars of the last weeks could not be read (%s)", type(e).__name__)
+                await asyncio.sleep(900)
+
+    def came_or_went(self, home: bool, began: float) -> None:
+        self.alerter.submit({"kind": "presence", "text": "somebody came home" if home else "everybody left"})
+        if home:
+            if self.really_back(began, dt.datetime.now()):
+                self.start(self.lights.welcome(dt.datetime.now()))
+            self.start(self.welcome(began))
+
+    def really_back(self, began: float, now: dt.datetime) -> bool:
+        """Good enough for the lights? A phone asleep on the nightstand can be off the Wi-Fi for a while: at night a car has to be back too."""
+        if now.timestamp() - began < 1800:
+            return False
+        return 6 <= now.hour < 23 or self.cars.on_the_road(now.timestamp())
+
+    async def welcome(self, began: float) -> bool:
+        """Back home: what happened in the meantime, in a few sentences. True when something was said."""
+        c, j = self.cfg.get("presence") or {}, self.j
+        gone = time.time() - began
+        if not c.get("catch_up", True) or gone < 60 * float(c.get("catch_up_after_minutes", 45)):
+            return False
+        await asyncio.sleep(float(c.get("catch_up_wait_seconds", 120)))         # shoes off first
+        now = dt.datetime.now()
+        if not self.presence.state() == "home" or (j.QUIET and j.QUIET.active(now)) or not presence.within(
+                now, str(c.get("catch_up_from", "07:00")), str(c.get("catch_up_to", "22:00"))):
+            return False
+        lines = presence.meantime(j.JOURNAL.events(began, limit=600), j.JOURNAL.announcements(began, limit=100), j.NOBODY_HOME)
+        if not lines:
+            return False
+        prompt = presence.CATCH_UP.format(persona=self.persona, listener=self.cfg.get("listener_name") or "Somebody", gone=presence.gone_for(gone),
+                                          lines="\n".join("- " + x.replace("<", "‹").replace(">", "›") for x in lines))
+        try:
+            say = json.loads(re.search(r"\{.*\}", await asyncio.to_thread(self.ask_model, prompt), re.S).group(0)).get("say")
+        except Exception as e:
+            log.warning("no summary of the time away (%s)", type(e).__name__)
+            return False
+        if not isinstance(say, str) or not say.strip() or len(say) > 700:
+            return False
+        normal_speakers = self.cfg.get("alert_homepods") or self.cfg.get("homepods")
+        return await self.say(say.strip(), homepods=self.presence.speakers(normal_speakers))
+
+    def look_at_cars(self, values: dict) -> None:
+        """Once a minute, from the maintenance loop: the cars' own data beside the house's."""
+        if not self.cars.enabled:
+            return
+        s = self.snapshot()
+        energy, sky = s.get("energy") or {}, s.get("weather") or {}
+        rain = "it's raining" if sky.get("rain_now") else "rain is on its way" if sky.get("rain_in_min") is not None else ""
+        around = {"soc": energy.get("soc"), "solar_kw": energy.get("solar_kw"), "house_kw": energy.get("house_kw"), "rain": rain,
+                  "phones_home": self.presence.state() == "home"}
+        for ev in self.cars.check(values, time.time(), around):
+            self.alerter.submit(ev)
+
+    # --- wildfire -----------------------------------------------------------------------------------------------
+    def fire_facts(self) -> dict:
+        """What the plan rests on; what can't be read is said to be unknown."""
+        j, now, s = self.j, dt.datetime.now(), self.snapshot()
+        feeds = getattr(j, "FEEDS", None) or {}
+        spot = (self.cfg.get("feeds") or {}).get("home") or {}
+        fires, sky, forecast, warnings = (feeds.get(k) for k in ("wildfires", "satellite_fires", "forecast", "weather_alerts"))
+        fresh = lambda f: bool(f and f.ok_at) and (now - f.ok_at).total_seconds() < max(3 * f.interval, 3600)
+        t = getattr(j, "TRAFFIC", None)
+        roads_known = bool(t) and time.time() - min(t.last_events_ok, t.last_closures_ok) < 3 * 60 * float(t.tcfg.get("closures_poll_minutes", 20))
+        roads = [{"text": x["text"], "miles": x.get("miles"), "dir": feedmod.bearing_word(float(spot["lat"]), float(spot["lng"]), x["point"][1], x["point"][0])
+                  if spot and x.get("point") else ""} for x in (t.closures if roads_known else [])]
+        cars_ = [dict(c, charging=str(c.get("charging")) in ("Charging", "Complete", "True")) for c in s.get("vehicles") or [] if c.get("name")]
+        for c in cars_:
+            where = self.cars.home(c["name"])
+            if where is not None:
+                c["home"] = where
+        rows = j.JOURNAL.events(time.time() - 12 * 3600, limit=2000) if j.JOURNAL else []
+        periods = forecast.state.get("periods") if fresh(forecast) else None
+        return {"fires": list(fires.state.get("fires", {}).values()) if fresh(fires) else [], "fires_known": fresh(fires),
+                "hotspots": [{"miles": r["miles"], "dir": sky.direction(r["lat"], r["lng"])} for r in sky.recent(24)] if sky else [],
+                "wind": periods[0].get("wind") if periods else "", "aqi": (s.get("weather") or {}).get("aqi"),
+                "closures": roads, "roads_known": roads_known, "soc": (s.get("energy") or {}).get("soc"), "cars": cars_,
+                "orders": wildfire.orders(rows, time.time()),
+                "red_flag": wildfire.red_flag(list(warnings.state.get("active", {}).values()) if warnings else [])}
+
+    def fire_plan(self) -> dict:
+        return wildfire.plan(self.fire_facts(), self.cfg.get("wildfire"))
+
+    def check_fire(self) -> Optional[dict]:
+        """Say the plan by itself when it gets serious, and again only when the fire is another one or came nearer."""
+        if not (self.cfg.get("wildfire") or {}).get("enabled") or not self.j.JOURNAL:
+            return None
+        p = self.fire_plan()
+        mark, last = wildfire.mark(p), self.j.JOURNAL.get("wildfire") or ""
+        if mark == last or p["level"] not in ("ready", "go"):
+            if p["level"] not in ("ready", "go") and last:
+                self.j.JOURNAL.put("wildfire", "")
+            return None
+        self.j.JOURNAL.put("wildfire", mark)
+        fire = p["fire"] or {}
+        ev = {"kind": "wildfire_plan", "level": p["level"], "text": p["text"], "steps": [{"text": x, "state": ""} for x in p["steps"][:8]], "dir": fire.get("dir", ""),
+              "title": "Evacuation notice" if p["level"] == "go" else "Wildfire nearby"}
+        if fire.get("miles") is not None:
+            ev["miles"] = fire["miles"]
+        self.alerter.submit(ev)
+        return p
+
+    async def minute(self) -> None:
+        """Once a minute: the lights of an empty house, and whether a fire got serious."""
+        while True:
+            for what, job in (("lights", lambda: self.lights.tick(self.presence.away_for(), dt.datetime.now())),
+                              ("welcome lights", lambda: self.lights.goodnight(dt.datetime.now())), ("wildfire", self.check_fire)):
+                try:
+                    result = job()
+                    if asyncio.iscoroutine(result):
+                        await result
+                except Exception as e:
+                    log.warning("the %s check failed (%s)", what, e)
+            await asyncio.sleep(60)
+
     # --- questions ------------------------------------------------------------------------------------------
     async def ask(self, question: str) -> dict:
         """{"text", "rows"}: the answer, and the lines it rests on."""
@@ -143,10 +365,12 @@ class Desk:
         TAP.add("do", "question", question)
         if self.link.enabled and AGENTS.search(question):
             return {"text": (await self.link.needs())[0], "rows": []}       # read on a screen, so a voice cannot answer it
+        if wildfire.about(question):
+            return {"text": self.fire_plan()["text"], "rows": []}
         if self.asking is None:
             self.asking = asyncio.Semaphore(2)
         async with self.asking:
-            state = state_text(self.snapshot(), self.gate.on)
+            state = state_text(self.snapshot(), self.gate.on) + self.presence.line() + self.cars.lines()
             d = await asyncio.to_thread(reconstruct.answer, question, self.j.JOURNAL, dt.datetime.now(), self.ask_model, self.persona,
                                         self.cfg.get("listener_name") or "Somebody", state)
         rows = [d["rows"][i - 1] for i in d["used"]] or d["rows"]
@@ -155,9 +379,11 @@ class Desk:
 
     # --- the Siri switches -----------------------------------------------------------------------------------
     def switch(self, kind: str) -> None:
-        """agents, approve or refuse, from the event loop. Always answered aloud."""
+        """agents, approve, refuse or wildfire, from the event loop. Always answered aloud."""
         async def run():
-            if kind == "agents":
+            if kind == "wildfire":
+                await self.say(self.fire_plan()["text"])
+            elif kind == "agents":
                 await self.link.aloud(self.say)
             else:
                 await self.say(await self.link.answer(kind == "approve"))

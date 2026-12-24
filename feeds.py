@@ -391,7 +391,8 @@ class Wildfires(Feed):
                 continue
             fid = p.get("IrwinID") or p.get("IncidentName")
             miles = self.distance(g[1], g[0])
-            fire = {"name": (p.get("IncidentName") or "Unnamed").title() + " Fire", "acres": p.get("IncidentSize"),
+            name = re.sub(r"^[A-Z]{2}[ -]?[A-Z0-9]{2,5}[ -]\d+ +(?=\w)", "", str(p.get("IncidentName") or "").strip())     # "CA GNP 12008 TENNESSEE"
+            fire = {"name": (name or "Unnamed").title() + " Fire", "acres": p.get("IncidentSize"),
                     "contained": p.get("PercentContained"), "county": p.get("POOCounty"), "miles": round(miles),
                     "dir": self.direction(g[1], g[0]), "discovered": p.get("FireDiscoveryDateTime")}
             fires[fid] = fire

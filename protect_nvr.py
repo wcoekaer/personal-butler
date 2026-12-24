@@ -12,7 +12,9 @@ separate NVR runs. This feed asks the NVR itself, every poll_seconds:
   - sensor readings (temperature, humidity), handed to the MQTT state as
     /unifi/protect/<MAC>/temperature and /humidity, the topics the bridge used, so
     mqtt.topics specs and their alert ranges work for sensors on the NVR
-    (readings: false turns this off).
+    (readings: false turns this off);
+  - with `detections:`, what its cameras notice (person, vehicle, animal), from its event stream the moment it happens, as the
+    same `detection` events the gateway's cameras give; and one picture of a camera when it is asked for (sight.py).
 
 The API key comes from the NVR's UniFi OS: Settings > Control Plane > Integrations.
 Only GET requests are made. The NVR's certificate is self-signed (verify_tls: false).
@@ -63,6 +65,12 @@ class ProtectNvr(Feed):
         # Set by jarvis: MqttState.inject(topic, payload), so readings act like MQTT messages.
         self.sink: Optional[Callable[[str, str], None]] = None
 
+        seen = cfg.get("detections") or {}
+        self.watched = {str(c).lower() for c in seen.get("cameras") or []}
+        self.types = set(seen.get("types") or ("person", "vehicle", "animal"))
+        self.told: Dict[str, set] = {}                      # event id -> the types already passed on
+        self.stream_ok = False
+
     async def fetch(self, session, path: str):
         url = "https://%s/proxy/protect/integration/v1/%s" % (self.cfg["host"], path)
         headers = {"X-API-KEY": os.environ["PROTECT_NVR_API_KEY"], "Accept": "application/json"}
@@ -76,6 +84,80 @@ class ProtectNvr(Feed):
                     raise RuntimeError("protect_nvr %s HTTP %s" % (path, r.status))
                 wait = retry_after(r.headers)
             await asyncio.sleep(wait)
+
+    # --- what its cameras notice ---------------------------------------------------------------------------
+    def camera(self, name: str) -> str:
+        """The id of a camera, by name; "" when it is not known."""
+        return next((i for i, d in (self.state.get("devices") or {}).items()
+                     if d["kind"] == "camera" and d["name"].lower() == str(name).lower()), "")
+
+    def noticed(self, msg: dict, now: dt.datetime) -> None:
+        """One message of the event stream. Updates of one event repeat; only types that are new are passed on."""
+        item = msg.get("item") or {}
+        if item.get("modelKey") != "event" or not str(item.get("type") or "").startswith("smartDetect"):
+            return
+        camera = str(item.get("device") or item.get("camera") or "")
+        name = ((self.state.get("devices") or {}).get(camera) or {}).get("name", "")
+        eid, start = str(item.get("id") or ""), item.get("start")
+        if name.lower() not in self.watched or not eid:
+            return
+        if isinstance(start, (int, float)) and now.timestamp() - start / 1000 > 120:
+            return                                           # an old event that got an update
+        new = sorted((set(item.get("smartDetectTypes") or []) & self.types) - self.told.get(eid, set()))
+        if not new:
+            return
+        self.told[eid] = self.told.get(eid, set()) | set(new)
+        while len(self.told) > 200:
+            self.told.pop(next(iter(self.told)))
+        self.emit({"kind": "detection", "camera": camera, "camera_name": name, "types": new, "recorder": True})
+
+    async def listen(self) -> None:
+        """Stay on the event stream; a lost connection is opened again, ever more slowly while that fails."""
+        import aiohttp
+
+        wait = 5.0
+        while self.watched:
+            try:
+                async with aiohttp.ClientSession() as session:
+                    async with session.ws_connect("wss://%s/proxy/protect/integration/v1/subscribe/events" % self.cfg["host"],
+                                                  headers={"X-API-KEY": os.environ["PROTECT_NVR_API_KEY"]}, heartbeat=30,
+                                                  ssl=None if self.cfg.get("verify_tls") else False) as ws:
+                        if not self.stream_ok:
+                            log.info("protect_nvr: listening to what %d cameras notice", len(self.watched))
+                        self.stream_ok, wait = True, 5.0
+                        async for m in ws:
+                            if m.type == aiohttp.WSMsgType.TEXT:
+                                try:
+                                    self.noticed(json.loads(m.data), dt.datetime.now())
+                                except (ValueError, AttributeError, TypeError) as e:
+                                    log.warning("protect_nvr: an event could not be read (%s)", type(e).__name__)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                if self.stream_ok:
+                    log.warning("protect_nvr: the event stream stopped (%s); trying again", type(e).__name__)
+                self.stream_ok = False
+            await asyncio.sleep(wait)
+            wait = min(300.0, wait * 2)
+
+    async def snapshot(self, camera: str) -> Optional[bytes]:
+        """One picture of this camera, now. It stays in memory."""
+        import aiohttp
+
+        url = "https://%s/proxy/protect/integration/v1/cameras/%s/snapshot" % (self.cfg["host"], camera)
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            for sharp in ("?highQuality=true", "?highQuality=true", ""):          # some cameras have no large picture (HTTP 400)
+                async with session.get(url + sharp, headers={"X-API-KEY": os.environ["PROTECT_NVR_API_KEY"]},
+                                       ssl=None if self.cfg.get("verify_tls") else False) as r:
+                    if r.status == 200:
+                        return await r.read()
+                    if r.status not in (400, 429):
+                        return None
+                    if r.status == 400 and not sharp:
+                        return None
+                    wait = retry_after(r.headers) if r.status == 429 else 0
+                await asyncio.sleep(wait)
+        return None
 
     async def poll(self, session) -> None:
         if not self.cfg.get("host"):

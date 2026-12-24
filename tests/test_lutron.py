@@ -16,7 +16,9 @@ import lutron
 ROOT = Path(__file__).resolve().parent.parent
 LAYOUT = """<Project><Areas><Area Name="House"><Areas>
 <Area Name="Kitchen"><Outputs><Output Name="Recessed" IntegrationID="2" OutputType="AUTO_DETECT"/>
-  <Output Name="Pendant" IntegrationID="3" OutputType="ELV"/></Outputs></Area>
+  <Output Name="Pendant" IntegrationID="3" OutputType="ELV"/></Outputs>
+  <DeviceGroups><DeviceGroup Name="By the door"><Devices><Device Name="Keypad" IntegrationID="20" DeviceType="SEETOUCH_KEYPAD"/>
+    <Device Name="Repeater" IntegrationID="1" DeviceType="MAIN_REPEATER"/></Devices></DeviceGroup></DeviceGroups></Area>
 <Area Name="Garage"><Outputs><Output Name="ceiling" IntegrationID="4" OutputType="NON_DIM"/>
   <Output Name="Garage Door" IntegrationID="5" OutputType="CCO_PULSED"/>
   <Output Name="Spare" IntegrationID="6" OutputType="CCO_PULSED"/></Outputs></Area>
@@ -220,8 +222,51 @@ class Pulse(Base):
         with self.assertRaises(RuntimeError):
             await self.feed.pulse("Garage/Garage Door")
 
-    def test_one_place_in_the_code_moves_anything(self):
-        self.assertEqual(len(re.findall(r"#OUTPUT|#DEVICE|#SHADEGRP|#HVAC|#AREA|#SYSVAR|#INTEGRATIONID", (ROOT / "lutron.py").read_text())), 1)
+    def test_two_places_in_the_code_move_anything(self):
+        """put() for the lights that are allowed, pulse() for the garage button. A third one needs a good reason."""
+        self.assertEqual(len(re.findall(r"#OUTPUT|#DEVICE|#SHADEGRP|#HVAC|#AREA|#SYSVAR|#INTEGRATIONID", (ROOT / "lutron.py").read_text())), 2)
+
+
+class Switching(Base):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.feed.cfg["may_switch"] = ["Kitchen/Recessed", "Kitchen/Pendant", "Garage/ceiling", "Garage/Garage Door", "Garage/Spare", "Shed/Charger 1"]
+        await self.poll()
+        self.repeater.heard.clear()
+
+    async def test_a_light_that_is_allowed(self):
+        self.assertEqual(await self.feed.put("Kitchen/Recessed", 60), 60)
+        self.assertEqual(self.repeater.heard, ["#OUTPUT,2,1,60.00"])
+        self.assertEqual(await self.feed.put("Kitchen/Recessed", 900), 100)
+
+    async def test_garage_relays_inverters_and_chargers_never(self):
+        for ignore in (["Shed/Charger*"], []):                                    # also when the settings forget to leave it out
+            self.feed.cfg["ignore"] = ignore
+            for name in ("Garage/ceiling", "Garage/Garage Door", "Garage/Spare", "Shed/Charger 1"):
+                with self.assertRaises(RuntimeError, msg=name):
+                    await self.feed.put(name, 100)
+        self.assertEqual(self.repeater.heard, [])
+
+    async def test_a_light_nobody_allowed_or_that_does_not_exist(self):
+        self.feed.cfg["may_switch"] = ["Kitchen/Pendant", "Attic/Lamp"]
+        for name in ("Kitchen/Recessed", "Attic/Lamp", "Kitchen/*"):
+            with self.assertRaises(RuntimeError):
+                await self.feed.put(name, 100)
+        self.assertEqual(self.repeater.heard, [])
+
+    async def test_names_and_kinds_that_are_never_switched(self):
+        for name in ("Basement/Inverter P1", "Basement/Charger Wall", "Garage/RFplug1", "Hall/Outlet", "Garage/Sconces"):
+            self.assertTrue(lutron.NEVER.search(name), name)
+        self.assertFalse(lutron.NEVER.search("Bedroom Hallway/Step Lights"))
+        for kind in ("CCO_PULSED", "CCO_MAINTAINED", "SYSTEM_SHADE", "CEILING_FAN_TYPE", "MOTOR"):
+            self.assertTrue(lutron.NOT_A_LIGHT.search(kind), kind)
+
+    async def test_a_button_on_the_wall_is_heard(self):
+        rooms = []
+        self.feed.on_press.append(rooms.append)
+        for line in ("~DEVICE,20,4,3", "~DEVICE,20,4,4", "~DEVICE,1,4,3", "~DEVICE,20,84,9,1"):      # pressed, released, the repeater itself, a lamp in the button
+            self.feed.heard(line)
+        self.assertEqual(rooms, ["Kitchen"])
 
 
 class Shown(unittest.TestCase):

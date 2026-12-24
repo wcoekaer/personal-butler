@@ -823,6 +823,7 @@ class UnifiTracker:
         self.detections = st.get("detections", {})  # event id -> [iso start, types, camera]
         self.wan_history = st.get("wan_history", [])  # [iso, port, state]
         self.daily_counts = st.get("daily_counts", {})  # date -> {camera name: {type: n}}
+        self.noticed: Dict[str, set] = {}             # event id -> types passed on as events (not kept)
         # Camera names by MAC (config); events only carry Protect's internal id,
         # so learn MAC -> id whenever a camera record includes its MAC.
         self.camera_macs = {norm_mac(k): v for k, v in (ucfg.get("camera_macs") or {}).items()}
@@ -969,7 +970,7 @@ class UnifiTracker:
             if body.get("type") == "ring":
                 types = ["doorbell ring"]
             allowed = self.cfg.get("detection_types", ["person"])
-            types = [t for t in (types or []) if t in allowed]
+            types = [t for t in (types or []) if t in allowed or t in (self.cfg.get("notice_types") or [])]
             # Cameras without person detection (e.g. older ones on the NVR) only
             # send plain motion events; opt them in by id or name.
             cam_id = body.get("camera") or (self.detections.get(dev_id) or ["", [], ""])[2]
@@ -981,19 +982,25 @@ class UnifiTracker:
                 start = body.get("start")
                 when = dt.datetime.fromtimestamp(start / 1000) if start else now
                 camera = body.get("camera") or (self.detections.get(dev_id) or ["", [], ""])[2]
+                counted = [t for t in types if t in allowed or t in ("doorbell ring", "motion")]
                 known = self.detections.get(dev_id)
-                new_types = sorted(set(types) - set(known[1] if known else []))
-                self.detections[dev_id] = [when.isoformat(), sorted(set(types) | set(known[1] if known else [])), camera]
-                if new_types:
+                seen = set(known[1] if known else []) | self.noticed.get(dev_id, set())
+                new_types = sorted(set(types) - seen)
+                self.noticed[dev_id] = seen | set(types)             # what is passed on, but not counted in briefings
+                while len(self.noticed) > 200:
+                    self.noticed.pop(next(iter(self.noticed)))
+                if counted:
+                    self.detections[dev_id] = [when.isoformat(), sorted(set(counted) | set(known[1] if known else [])), camera]
+                if set(new_types) & set(counted):
                     day = self.daily_counts.setdefault(when.date().isoformat(), {})
                     cam_counts = day.setdefault(self.names.get(camera) or "camera " + camera[-4:], {})
-                    for t in new_types:
+                    for t in set(new_types) & set(counted):
                         cam_counts[t] = cam_counts.get(t, 0) + 1
                     keep = (now.date() - dt.timedelta(days=14)).isoformat()
                     self.daily_counts = {d: c for d, c in self.daily_counts.items() if d >= keep}
                 # Event updates repeat; only announce types not yet seen for this event.
                 if new_types and now - when < dt.timedelta(minutes=2):
-                    events.append({"kind": "detection", "camera": camera,
+                    events.append({"kind": "detection", "camera": camera, "event_id": dev_id,
                                    "camera_name": self.names.get(camera, ""), "types": new_types})
 
         # prune old detections and alarms
@@ -1551,7 +1558,7 @@ def ask_json(prompt: str, llm: dict, picture: Optional[bytes] = None, timeout: O
             {"type": "input_text", "text": prompt},
             {"type": "input_image", "image_url": "data:image/jpeg;base64," + encoded}]}]
         extra["store"] = False
-    if timeout and model.startswith("gpt-5"):
+    if timeout and model.startswith(("gpt-5", "gpt-6")):
         extra["reasoning"] = {"effort": "low"}
     r = openai.OpenAI(**options).responses.create(model=model, instructions="Reply with JSON only.", input=prompt, **extra)
     return r.output_text.strip()
@@ -2086,14 +2093,22 @@ async def run_broadcast(b: dict, cfg: dict, when: dt.datetime, play_audio: bool 
             if aid:
                 JOURNAL.progress(aid, 'suppressed', 'quiet mode enabled during preparation')
             return
+        away = scheduled and bool(DESK and DESK.presence.away())
         volume = b.get("volume", cfg["playback"].get("volume"))
-        if (cfg.get("hud") or {}).get("enabled"):
+        if (cfg.get("hud") or {}).get("enabled") and not away:
             try:  # play it on the wall displays too (they start as the HomePods do)
                 import hud
                 await hud.announce(sys.modules[__name__], cfg, audio, b["name"], text)
             except Exception as e:
                 log.warning("[%s] display audio failed: %s", b["name"], e)
-        ok = await deliver(audio, b["homepods"], volume, aid)
+        if away:
+            log.info("[%s] not played: nobody is home", b["name"])
+            TAP.add("hold", b["name"], "briefing", "nobody is home")
+            if aid:
+                JOURNAL.progress(aid, 'suppressed', NOBODY_HOME)
+            ok = True
+        else:
+            ok = await deliver(audio, b["homepods"], volume, aid)
         if ok and cfg.get('archive_dir'):
             adir = Path(cfg['archive_dir']).expanduser()
             adir.mkdir(parents=True, exist_ok=True)
@@ -2153,6 +2168,7 @@ def email_report(ecfg: dict, name: str, when: dt.datetime, text: str, wav: Path,
 # --------------------------------------------------------------------------- real-time alerts
 
 
+NOBODY_HOME = "nobody is home"
 PLAY_LOCK: Optional[asyncio.Lock] = None  # one stream at a time: alerts never cut into briefings
 
 
@@ -2170,6 +2186,7 @@ class Alerter:
         self.audio_dir = Path(os.path.expanduser("~/Library/Caches/jarvis/alerts"))
         self.ready = False
         self.desk: Optional["desk.Desk"] = None      # what can be asked of Jarvis, and the lockdown
+        self.told: Dict[str, dt.datetime] = {}       # camera -> when a person alert took its picture along
         # alerts (never briefings) also go out by SMS when `sms:` is enabled
         self.sms = smsmod.SmsRelay(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), journal=JOURNAL)
         # what an alert most likely means, asked just before it is spoken (`judgment:`)
@@ -2297,6 +2314,7 @@ class Alerter:
                 targets = ev.get('homepods') or self.cfg.get('alert_homepods') or self.cfg.get('homepods')
                 aid = JOURNAL.announcement('alert', ev.get('rule', ev['kind']), ev['text'], targets,
                                            ev.get('_event_id'), facts=self.event_facts(ev)) if JOURNAL else None
+                away = self.empty_house(ev)
                 if QUIET and QUIET.active(now) and not ev.get("urgent"):
                     log.info("say suppressed (quiet mode): %r", ev["text"])
                     TAP.add("hold", ev["kind"], ev["text"], "quiet mode")
@@ -2305,6 +2323,9 @@ class Alerter:
                     self.sms.forward(ev['kind'], ev.get('rule', ev['kind']), ev['text'], quiet=True)
                     continue
                 self.sms.forward(ev['kind'], ev.get('rule', ev['kind']), ev['text'])
+                if away:
+                    self._not_heard(ev["kind"], ev["text"], aid)
+                    continue
                 homepods = ev.get("homepods") or self.cfg.get("alert_homepods") or self.cfg.get("homepods")
                 log.info("say: %r -> %s", ev["text"], ", ".join(homepods))
                 TAP.add("say", ev["kind"], ev["text"])
@@ -2321,10 +2342,11 @@ class Alerter:
                 last = self.last_fired.get(key)
                 if not last or now - last >= dt.timedelta(minutes=2):
                     self.last_fired[key] = now
-                    self._announce({}, "lockdown breach", broken, broken["text"], dict(key=key, cooldown=120))
+                    self._announce({"urgent": True}, "lockdown breach", broken, broken["text"], dict(key=key, cooldown=120))
                 else:
                     TAP.add("hold", "lockdown breach", broken["text"], "said less than two minutes ago")
                 continue
+            sight = self.desk.notice(ev, now) if self.desk else None      # what the picture shows, once it is known
             reasons = []
             for rule in self.rules:
                 why = self.mismatch(rule, ev, now)
@@ -2333,6 +2355,9 @@ class Alerter:
                         reasons.append("%s: %s" % (rule.get("name", rule["kind"]), why))
                     continue
                 name = rule.get("name", rule["kind"])
+                if rule.get("usual") == "hold" and ev.get("usual") and not self.empty_house(rule):
+                    TAP.add("hold", name, judgment.describe(ev), ev["usual"])
+                    break
                 entity = str(ev.get('device') or ev.get('camera') or ev.get('accessory') or ev.get('port') or '')
                 cooldown_key = name + ':' + entity
                 cooldown = dt.timedelta(minutes=float(rule.get("cooldown_minutes", 5)))
@@ -2344,8 +2369,12 @@ class Alerter:
                     log.info("alert %s suppressed (cooldown)", name)
                     TAP.add("hold", name, judgment.describe(ev), "said %d minutes ago" % ((now - last).total_seconds() // 60))
                     break
+                if ev["kind"] == "delivery" and now - self.told.get(ev["camera_name"], dt.datetime.min) < dt.timedelta(seconds=45):
+                    self.last_fired[cooldown_key] = now
+                    TAP.add("hold", name, judgment.describe(ev), "said with the person alert")
+                    break
                 text = self.render(random.choice(rule["messages"]), ev)
-                texted = rule.get("sms", True) is not False
+                texted = rule.get("sms", True) is not False and (rule.get("sms") != "away" or self.empty_house({}))
                 silent = bool(QUIET and QUIET.active(now) and not rule.get("urgent"))
                 judged = not silent and self.judge.wants(rule)
                 picture = None
@@ -2363,11 +2392,15 @@ class Alerter:
                     JOURNAL.put('cooldown:' + cooldown_key, now.timestamp())
                 sms = dict(key=cooldown_key, cooldown=cooldown.total_seconds()) if texted else None
                 if judged:
-                    self._start(self._think_first(rule, name, ev, text, sms, picture))
+                    if sight:
+                        self.told[ev["camera_name"]] = now
+                    self._start(self._think_first(rule, name, ev, text, sms, picture, sight))
                 else:
-                    self._announce(rule, name, ev, text, sms)
+                    self._announce(rule, name, ev, text + (" That's unusual for this hour." if ev.get("unusual") else ""), sms)
                 break  # first matching rule wins
             else:
+                if ev.get("unusual"):                   # nobody asked to hear of this camera, but this is out of the ordinary
+                    self.submit({"kind": "unusual", "camera": ev.get("camera"), "camera_name": ev.get("camera_name"), "text": ev["unusual"]})
                 TAP.add("hold", ev["kind"], judgment.describe(ev), "; ".join(reasons[:4]) or "no rule asks for this")
 
     def _start(self, job) -> None:
@@ -2375,9 +2408,29 @@ class Alerter:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
+    def empty_house(self, rule: dict) -> bool:
+        """Nobody is home to hear this, and it is not urgent."""
+        return bool(self.desk) and not rule.get("urgent") and self.desk.presence.away()
+
+    def _not_heard(self, name: str, text: str, aid: Optional[str]) -> None:
+        log.info("not spoken, nobody is home: %r", text)
+        TAP.add("hold", name, text, NOBODY_HOME)
+        if aid:
+            JOURNAL.progress(aid, 'suppressed', NOBODY_HOME)
+
     async def _think_first(self, rule: dict, name: str, ev: dict, plain: str, sms: Optional[dict],
-                           picture: Optional[asyncio.Future]) -> None:
+                           picture: Optional[asyncio.Future], sight: Optional[asyncio.Task] = None) -> None:
+        company = ""
+        if sight:                                       # what the picture shows, when that is known in time
+            done, _ = await asyncio.wait({sight}, timeout=self.desk.sight.alert_wait_s)
+            found = sight.result() if done and not sight.cancelled() and not sight.exception() else None
+            if found:
+                ev, company = dict(ev, seen=found["text"]), found["company"]
+            else:
+                self.told.pop(ev["camera_name"], None)      # a delivery that is recognized later is news
         text = await self.judge.line(rule, ev, plain, picture)
+        if company and company.lower() not in text.lower():
+            text += " It looks like %s." % company
         TAP.add("think", name, text if text != plain else "nothing to add")
         self._announce(rule, name, ev, text, sms, once=text != plain)
 
@@ -2391,6 +2444,11 @@ class Alerter:
         TAP.add("say", name, text)
         aid = JOURNAL.announcement('alert', name, text, homepods, ev.get('_event_id'),
                                    facts=self.event_facts(ev)) if JOURNAL else None
+        if self.empty_house(rule):
+            self._not_heard(name, text, aid)
+            return
+        if self.desk and not rule.get("urgent") and not rule.get("homepods"):
+            homepods = self.desk.presence.speakers(homepods)
         self._start(self._speak(text, homepods, volume, aid, (name, ev), once))
 
     async def _speak(self, text: str, homepods: List[str], volume, aid=None, legacy=None, once: bool = False) -> bool:
@@ -2990,6 +3048,8 @@ def weekly_summary(now: dt.datetime) -> str:
                     totals[cam] = totals.get(cam, 0) + sum(types.values())
         if totals:
             out.append("Camera detections: " + ", ".join("%s %d" % kv for kv in sorted(totals.items(), key=lambda kv: -kv[1])))
+    if DESK:
+        out += ["Cars, the last 7 days: " + x for x in DESK.cars.week(now.timestamp())]
     alerts = read_alerts(since) if not JOURNAL else [
         {'kind': r['name'], 'rule': r['name'], 'text': r['text']}
         for r in JOURNAL.announcements(since.timestamp(), limit=2000)
@@ -3028,7 +3088,7 @@ async def start_homekit(cfg: dict) -> None:
     momentary briefing switches ("Hey Siri, turn on <assistant> Update") that run a
     briefing immediately and switch themselves off, and a "<assistant> Quiet"
     switch that holds quiet mode. `type: lockdown` is a switch that stays on while the
-    house is locked down; `type: agents`, `approve` and `refuse` are momentary."""
+    house is locked down; `type: agents`, `approve`, `refuse` and `wildfire` (the plan) are momentary."""
     from pyhap.accessory import Accessory
     from pyhap.accessory_driver import AccessoryDriver
     from pyhap.const import CATEGORY_SWITCH
@@ -3070,7 +3130,7 @@ async def start_homekit(cfg: dict) -> None:
                 if not value:
                     return
                 log.info("HomeKit: %s turned on", sw["name"])
-                if sw.get("type") in ("agents", "approve", "refuse"):
+                if sw.get("type") in ("agents", "approve", "refuse", "wildfire"):
                     if DESK:
                         loop.call_soon_threadsafe(DESK.switch, sw["type"])
                 else:
@@ -3238,6 +3298,12 @@ async def scheduler(cfg: dict) -> None:
     global DESK
     DESK = alerter.desk = desk.Desk(sys.modules[__name__], cfg, alerter)
     DESK.start(DESK.run())
+    DESK.start(DESK.gateway_watch())
+    DESK.start(DESK.minute())
+    if "lutron" in FEEDS:
+        FEEDS["lutron"].on_press.append(DESK.presence.button)
+    if "protect_nvr" in FEEDS and FEEDS["protect_nvr"].watched:
+        DESK.start(FEEDS["protect_nvr"].listen())
     if (cfg.get("hud") or {}).get("enabled"):
         import hud
         global SHOTS
@@ -3385,6 +3451,8 @@ async def maintenance(cfg, alerter):
                     values = dict(MQTT.values)
                 for ev in VEHICLES.check(values):
                     alerter.submit(ev)
+                if DESK:
+                    DESK.look_at_cars(values)
             context_path = Path(cfg.get('context_file', '~/Library/Caches/jarvis/context.json')).expanduser()
             if context_path.exists():
                 try:

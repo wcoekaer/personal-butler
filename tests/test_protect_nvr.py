@@ -146,5 +146,39 @@ class NvrInJarvis(unittest.TestCase):
         self.assertIn("Wine Room Sensor", sec["low_batteries"])
 
 
+class WhatItsCamerasNotice(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        before, feeds.STATE_DIR = feeds.STATE_DIR, Path(tmp.name)
+        self.addCleanup(setattr, feeds, "STATE_DIR", before)
+        self.feed = protect_nvr.ProtectNvr({"host": "192.168.1.20", "detections": {"cameras": ["Meadow"], "types": ["person", "animal"]}}, (0.0, 0.0))
+        self.feed.primed, self.events = True, []
+        self.feed.listeners.append(self.events.append)
+        self.feed.evaluate({"name": "Example NVR"}, [camera(name="Meadow"), ("camera", dict(camera(name="Bedroom")[1], id="cam2"))], T0)
+
+    def hear(self, types, eid="ev1", device="cam1", start=T0, kind="smartDetectZone", what="add"):
+        self.feed.noticed({"type": what, "item": {"id": eid, "modelKey": "event", "type": kind, "device": device, "start": start.timestamp() * 1000,
+                                                  "smartDetectTypes": types}}, T0 + dt.timedelta(seconds=2))
+
+    def test_a_detection_once(self):
+        self.hear(["animal"])
+        self.hear(["animal"], what="update")
+        self.hear(["animal", "person", "vehicle"], what="update")          # only what is new, and asked for
+        self.assertEqual([(e["kind"], e["camera_name"], e["types"], e["recorder"]) for e in self.events],
+                         [("detection", "Meadow", ["animal"], True), ("detection", "Meadow", ["person"], True)])
+
+    def test_what_is_not_passed_on(self):
+        self.hear(["person"], device="cam2")                               # a camera nobody named: a bedroom, say
+        self.hear(["person"], start=T0 - dt.timedelta(minutes=10))          # an old event that ended
+        self.hear([], kind="motion")
+        self.feed.noticed({"type": "update", "item": {"modelKey": "camera", "id": "cam1"}}, T0)
+        self.feed.noticed({}, T0)
+        self.assertEqual(self.events, [])
+
+    def test_only_with_cameras_named(self):
+        self.assertFalse(protect_nvr.ProtectNvr({"host": "192.168.1.20"}, (0.0, 0.0)).watched)
+        self.assertEqual((self.feed.camera("meadow"), self.feed.camera("Pond")), ("cam1", ""))
+
 if __name__ == "__main__":
     unittest.main()

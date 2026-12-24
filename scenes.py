@@ -28,7 +28,7 @@ SHORTEST_S, AFTER_S = 15, 8                      # there is always time to look
 
 # What takes over the screens when hud.focus.kinds doesn't say otherwise: drones, and what is urgent.
 KINDS = ("drone", "scanner_drone", "tamper", "alarm", "safety", "earthquake_urgent", "tsunami_local",
-         "county_alert_urgent", "city_alert_urgent", "police_notice_urgent", "emergency", "lockdown", "lockdown_breach")
+         "county_alert_urgent", "city_alert_urgent", "police_notice_urgent", "emergency", "lockdown", "lockdown_breach", "wildfire_plan")
 
 LOOKS = {   # kind: (panel, level, title)
     "drone": ("airspace", "warn", "Drone nearby"),
@@ -43,6 +43,8 @@ LOOKS = {   # kind: (panel, level, title)
     "earthquake_urgent": ("hazard", "crit", "Earthquake"),
     "tsunami_local": ("hazard", "crit", "Tsunami"),
     "wildfire": ("hazard", "crit", "Wildfire"),
+    "wildfire_plan": ("hazard", "crit", "Wildfire plan"),
+    "predator": ("perimeter", "warn", "Wild animal"),
     "emergency": ("hazard", "crit", "Emergency alert"),
     "lockdown": ("lockdown", "warn", "Lockdown"),
     "lockdown_breach": ("house", "crit", "Lockdown broken"),

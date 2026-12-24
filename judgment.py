@@ -27,7 +27,8 @@ MAX_CHARS = 260
 DAY_KINDS = ("package_today",)                      # events that matter all day, not just for an hour
 # event fields that are ids, or repeat what the text says already
 INTERNAL = {"kind", "device", "camera", "serial", "firing", "cleared", "machine_id", "source", "window", "quiet",
-            "miles", "callsign", "severity", "condition_key", "topic", "rule", "urgent", "homepods", "volume"}
+            "miles", "callsign", "severity", "condition_key", "topic", "rule", "urgent", "homepods", "volume", "event_id", "recorder", "usual",
+            "unusual", "seen", "steps", "title"}
 
 PROMPT = """{persona}
 
@@ -92,6 +93,16 @@ def describe(ev: dict) -> str:
     rest = ", ".join("%s %s" % (k.replace("_", " "), v) for k, v in ev.items()
                      if k not in INTERNAL and not k.startswith("_") and isinstance(v, (str, int)) and str(v))
     return kind.replace("_", " ") + (": " + rest if rest else "")
+
+
+def what_happened(ev: dict) -> str:
+    """The event an alert is about, with what the camera's picture shows (sight.py) and whether it is out of the ordinary (normal.py)."""
+    text = describe(ev)
+    if ev.get("seen"):
+        text += ". A picture taken a few seconds later shows: \"%s\" Say that; never guess who somebody is" % str(ev["seen"]).replace('"', "'")
+    if ev.get("unusual"):
+        text += ". Out of the ordinary, so mention it: %s" % ev["unusual"]
+    return text
 
 
 def subject_of(ev: dict) -> tuple:
@@ -183,7 +194,7 @@ class Judge:
         n = self.repeats(ev, now)
         place = ev.get("camera_name")
         return PROMPT.format(
-            persona=self.persona, time=clock_time(now), date=now.strftime("%A, %B %-d"), what=describe(ev), plain=plain,
+            persona=self.persona, time=clock_time(now), date=now.strftime("%A, %B %-d"), what=what_happened(ev), plain=plain,
             recent=block(self.recent(ev, now)), said=block(self.said(now)), today=block(self.today(now)),
             calendar=block(self.calendar(now)),
             repeats="The same thing happened %d time%s before in the last 24 hours. Mention that only when it changes "

@@ -36,7 +36,9 @@ DULL = {"brief", "source_quiet", "source_back", "cloud_outage", "breaking_news",
 SOURCES = {"detection": "camera", "homekit": "door", "drone": "air", "scanner_drone": "air", "scanner_rf_drone": "air",
            "low_aircraft": "air", "aircraft_loiter": "air", "flight_restriction": "air", "tamper": "alarm", "alarm": "alarm",
            "package_today": "mail", "traffic_accident": "road", "road_closure": "road", "weather_alert": "weather",
-           "rain_soon": "weather", "earthquake": "weather", "wildfire": "weather"}
+           "rain_soon": "weather", "earthquake": "weather", "wildfire": "weather", "wildfire_plan": "weather",
+           "sighting": "camera", "delivery": "camera", "unknown_car": "camera", "wildlife": "camera", "predator": "camera", "unusual": "camera",
+           "presence": "door", "car_trip": "car", "car_charged": "car", "car_open": "car", "car_moving": "car"}
 
 
 # --- when -------------------------------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import aiohttp
 import desk
 import hud
 import jarvis
+import reconstruct
 from journal import Journal
 from tap import TAP
 
@@ -46,7 +47,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
             patch = mock.patch.object(jarvis, name, value)
             patch.start()
             self.addCleanup(patch.stop)
-        for target, value in ((hud, {"build_status": lambda j, cfg, now=None: {"security": self.security}}),):
+        for target, value in ((hud, {"build_status": lambda j, cfg, now=None: {"security": self.security}}), (reconstruct, {"NETWORK_LOG": self.dir / "network.sqlite3"})):
             for name, v in value.items():
                 patch = mock.patch.object(target, name, v)
                 patch.start()
@@ -74,7 +75,7 @@ class Asking(Base):
 
     async def test_a_question_about_the_agents_goes_to_pandemonium(self):
         the = self.make().desk
-        the.link = types.SimpleNamespace(enabled=True, needs=lambda: asyncio.sleep(0, "Nothing needs you."))
+        the.link = types.SimpleNamespace(enabled=True, needs=lambda: asyncio.sleep(0, ("Nothing needs you.", None)))
         for q in ("What needs me?", "do my agents need anything", "which sessions are waiting for me?", "does Codex want something?"):
             self.assertEqual((await the.ask(q))["text"], "Nothing needs you.", q)
         self.assertEqual((await the.ask("What happened with the gate at 2 pm?"))["text"], "All quiet.")

@@ -548,7 +548,8 @@ last hour's average house load, to 20% and to empty, ignoring further solar.
    announced at any hour.
 
 It can only make the house tighter. The bridge app takes one order, "secure"; there is none to unlock or to open, so
-nobody on your MQTT broker can use it for that. Ending the lockdown unlocks nothing. Locks can always be opened by hand from the
+nobody on your MQTT broker can use it for that. Ending the lockdown unlocks nothing; it only lifts what it shut in Pandemonium,
+never a door that you closed there yourself. Locks can always be opened by hand from the
 inside. The order needs the JarvisHome bridge below, built with this version.
 
 ### A garage door
@@ -575,9 +576,9 @@ leave the button out of the lock list with `exclude: [Garage Button]` on the loc
 
 With [Pandemonium](https://github.com/wcoekaer/pandemonium) running, "Hey Siri, turn on Hearth Agents" says what your Claude and Codex
 sessions wait for and reads the oldest question. "Hearth Approve" or "Hearth Refuse" answers that one question, within three
-minutes, once. Pandemonium decides what a spoken yes may do: only commands that read, build or test. Everything else has to be
-answered on a screen, and Hearth says so. Hearth never says a wake word out loud, whoever wrote the text, so that a speaker can't
-answer in your place. The key it uses can do nothing else and works only on your own network.
+minutes, once, and only when a speaker really played it. Pandemonium decides what a spoken yes may do: only commands that read, build
+or test. Everything else has to be answered on a screen, and Hearth says so. Hearth never says a wake word out loud, whoever wrote the
+text and however it is spelled, so that a speaker can't answer in your place. The key it uses can do nothing else and works only on your own network.
 
 ### JarvisHome: Apple Home → MQTT bridge
 

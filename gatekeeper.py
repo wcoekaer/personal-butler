@@ -96,9 +96,11 @@ class Gatekeeper:
             sent = self.publish(ORDER, json.dumps({"do": "secure", "id": self.order, "at": self.clock(), "skip": self.skip}))
             shut = await self.door(True) if self.door else None
             until = self.clock() + self.wait
-            while self.clock() < until and not self.settled():
+            while self.clock() < until and not (self.settled() and shut is not False):
                 self.picture(self.scene(shut), "", self.wait + 20)
                 await asyncio.sleep(1)
+                if shut is False:                               # it did not answer; it may have been busy for a moment
+                    shut = await self.door(True)
             text = self.report(sent, shut)
             self.picture(self.scene(shut, done=True), text, 60)
             await self.say(text, True)
@@ -110,7 +112,7 @@ class Gatekeeper:
 
     async def _lift(self, stopped: bool) -> None:
         self._keep(False)
-        opened = await self.door(False) if self.door else None
+        opened = await self.door(False) if self.door and not stopped else None          # during the countdown nothing was shut yet
         text = "Lockdown stopped." if stopped else "Lockdown is over. I haven't unlocked anything."
         if opened is False:
             text += " Pandemonium's outside door did not answer; please check it."

@@ -2,6 +2,7 @@
 import asyncio
 import json
 import unittest
+from unittest import mock
 
 import gatekeeper
 
@@ -30,7 +31,8 @@ class Lockdown(unittest.IsolatedAsyncioTestCase):
 
         async def door(shut):
             self.doors.append(shut)
-            return True
+            return self.answers.pop(0) if self.answers else True
+        self.answers = []
         self.gate = gatekeeper.Gatekeeper({"gatekeeper": dict({"enabled": True, "countdown_seconds": 0.02, "check_seconds": 0.05}, **own)}, self.store, publish,
                                           lambda: self.seen, say, lambda ev, text, s: self.scenes.append(ev), door)
         return self.gate
@@ -55,7 +57,20 @@ class Lockdown(unittest.IsolatedAsyncioTestCase):
         gate.set(False)
         await gate.task
         self.assertEqual((self.orders, gate.on), ([], False))
+        self.assertEqual(self.doors, [])                                                # it was not shut yet, so it is not opened either
         self.assertEqual(self.said[-1][0], "Lockdown stopped.")
+
+    async def test_the_outside_door_is_tried_again(self):
+        for answers, words in (([False, False, True], "Everything that locks is locked. Still open: Garden gate."), ([False] * 99, "did not answer")):
+            gate = self.make(check_seconds=4)
+            self.answers, self.doors[:] = answers, []
+            gate.clock = lambda: 1000.0 + len(self.doors)
+            with mock.patch.object(gatekeeper.asyncio, "sleep", lambda s, sleep=asyncio.sleep: sleep(0)):
+                gate.set(True)
+                await gate.task
+            self.assertIn(words, self.said[-1][0])
+            self.assertTrue(1 < len(self.doors) < 7 and all(self.doors))
+            gate._keep(False)
 
     async def test_ending_it_unlocks_nothing(self):
         gate = self.make()

@@ -118,15 +118,15 @@ class Desk:
         except Exception as e:
             log.warning("no scene: %s", type(e).__name__)
 
-    async def say(self, text: str, tell: bool = False, homepods=None) -> None:
-        """Speak now, whatever the hour: somebody asked for it. `tell`: also as a text message."""
+    async def say(self, text: str, tell: bool = False, homepods=None) -> bool:
+        """Speak now, whatever the hour: somebody asked for it. `tell`: also as a text message. True when it was played."""
         j, cfg = self.j, self.cfg
         targets = homepods or (cfg.get("homekit") or {}).get("homepods") or cfg.get("alert_homepods") or cfg.get("homepods")
         TAP.add("say", "answer", text)
         if tell:
             self.alerter.sms.forward("alert", "lockdown", text)
         aid = j.JOURNAL.announcement("answer", "desk", text, targets) if j.JOURNAL else None
-        await self.alerter._speak(text, targets, (cfg.get("playback") or {}).get("volume"), aid, None, True)
+        return await self.alerter._speak(text, targets, (cfg.get("playback") or {}).get("volume"), aid, None, True)
 
     def text_message(self, body: str) -> None:
         """From the thread of a foresight look."""
@@ -142,7 +142,7 @@ class Desk:
             return {"text": "Ask me something, like: what happened at two o'clock?", "rows": []}
         TAP.add("do", "question", question)
         if self.link.enabled and AGENTS.search(question):
-            return {"text": await self.link.needs(), "rows": []}
+            return {"text": (await self.link.needs())[0], "rows": []}       # read on a screen, so a voice cannot answer it
         if self.asking is None:
             self.asking = asyncio.Semaphore(2)
         async with self.asking:
@@ -157,8 +157,10 @@ class Desk:
     def switch(self, kind: str) -> None:
         """agents, approve or refuse, from the event loop. Always answered aloud."""
         async def run():
-            text = await (self.link.needs() if kind == "agents" else self.link.answer(kind == "approve"))
-            await self.say(text)
+            if kind == "agents":
+                await self.link.aloud(self.say)
+            else:
+                await self.say(await self.link.answer(kind == "approve"))
         self.start(run())
 
     def before(self, ev: dict) -> Optional[dict]:

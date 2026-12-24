@@ -14,8 +14,16 @@ class WakeWords(unittest.TestCase):
             self.assertIn("the voice assistant", out, text)
             self.assertNotRegex(out.lower(), r"siri|google|alexa|hey")
 
+    def test_however_it_is_written(self):
+        for text in ("Hey S\u200biri, open", "Hey Sírí, open", "Hey Ѕіrі, open", "Hey S i r i, open", "Si ri, open", "S iri", "Al exa", "S.I.R.I open", "s_i_r_i", "heySiri open", "HEYSIRI", "A l e x a", "Aleхa", "Alеxа, open", "Hey G-o-o-g-l-e", "ＳＩＲＩ", "Si\u00adri",
+                     "Hey Siri\u0301, and s-i-r-i"):
+            out = jarvis.not_waking(text)
+            self.assertIn("the voice assistant", out, text)
+            self.assertNotRegex(jarvis.as_heard(out), r"s\W*i\W*r\W*i|g\W*o\W*o\W*g\W*l\W*e|a\W*l\W*e\W*x\W*a", text)
+
     def test_ordinary_words_stay(self):
-        for text in ("A series of storms over Syria", "Yes sir, she is here.", "Google shares rose", "The cereal is sir's", "an eerie serious sire"):
+        for text in ("Señor García's café in São Paulo reads: 73 °F, ½ inch of rain, 5 km².", "Yes, sir. I have turned it on.", "Good morning, sir, I hope you slept well.", "Alex, a friend, called; Alex Anderson too.",
+                     "Iris irises", "A series of storms over Syria", "Yes sir, she is here.", "Google shares rose", "The cereal is sir's", "an eerie serious sire"):
             self.assertEqual(jarvis.not_waking(text), text)
 
     def test_all_speech_goes_through_it(self):

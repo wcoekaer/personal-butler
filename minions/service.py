@@ -20,6 +20,7 @@ from collections import Counter, deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import scenes
 from netwatch.service import Remote, make_app
 
 log = logging.getLogger("minions")
@@ -350,7 +351,8 @@ class Board:
         tokens = self.tokens(now)
         return {"v": 1, "assistant": self.cfg.get("assistant_name", "Hearth"), "generated_at": round(now, 1), "live_link": self.watched(), "machines": machines,
                 "sessions": sessions, "plans": plans, "tokens": tokens, "peak": [peak[1], tokens["first"] + peak[0] * SLOT] if peak else None,
-                "notes": self.notes(machines, plans, now), "events": list(self.events)[::-1], "links": self.links()}
+                "notes": self.notes(machines, plans, now), "events": list(self.events)[::-1], "links": self.links(),
+                "scene": scenes.current(self.cfg, (self.own.get("remote") or {}).get("path"), now=now)}
 
     def links(self) -> List[dict]:
         """The other displays: folders beside ours on the same web host, and their ports on this computer."""
@@ -381,10 +383,10 @@ def gigabytes(n: float) -> str:
 
 async def publish_local(board: Board) -> None:
     """Hand each viewer on this network a new snapshot every 2 seconds, and a new page when the file changes."""
-    seen = PAGE.stat().st_mtime
+    seen = scenes.changed_at(PAGE)
     while True:
         try:
-            changed, seen = PAGE.stat().st_mtime != seen, PAGE.stat().st_mtime
+            changed, seen = scenes.changed_at(PAGE) != seen, scenes.changed_at(PAGE)
             if board.local_clients:
                 text = json.dumps({"type": "reload"} if changed else board.status(), default=str)
                 for ws in list(board.local_clients):
@@ -394,7 +396,7 @@ async def publish_local(board: Board) -> None:
                         board.local_clients.discard(ws)
         except Exception as e:
             log.warning("update failed: %r", e)
-        await asyncio.sleep(2)
+        await scenes.pause(2)
 
 
 async def publish_remote(board: Board) -> None:
@@ -412,7 +414,7 @@ async def publish_remote(board: Board) -> None:
             if failures in (1, 5) or failures % 200 == 0:
                 log.warning("remote page: %s", e)
         busy = time.time() - remote.read_at < 60
-        await asyncio.sleep(min(120, 10 * failures) if failures else float(board.own.get("watched_seconds", 4) if busy else board.own.get("idle_seconds", 30)))
+        await scenes.pause(min(120, 10 * failures) if failures else float(board.own.get("watched_seconds", 4) if busy else board.own.get("idle_seconds", 30)))
 
 
 async def run(cfg: dict) -> None:

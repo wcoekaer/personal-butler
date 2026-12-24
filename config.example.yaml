@@ -327,6 +327,12 @@ feeds:
     poll_seconds: 300
     centers: [NTWC, PTWC]
     local_words: [California]  # a warning/advisory naming these is urgent (all speakers, any hour)
+  # identity:                  # is somebody pretending to be you? certificates, DNS, registration, lookalikes (README, section 6)
+  #   enabled: true
+  #   domains:                 # these names go to Cert Spotter, an RDAP server and a DNS resolver
+  #     - example.org
+  #     - {name: example.com, hosts: [www, mail]}     # hosts whose address is watched too
+  #   # breaches: {emails: [you@example.org]}         # sends the address to haveibeenpwned.com; needs HIBP_API_KEY
   breaking_news:               # top-tier national/international news only: LLM-scored, two outlets needed
     poll_seconds: 600
     threshold: 9               # 0-10 importance (see world.py TRIAGE_PROMPT)
@@ -486,6 +492,9 @@ hud:
   #   # Elsewhere, any service that exports a Web Mercator bounding box as an image, under its own terms:
   #   # source: "https://example.org/export?bbox={xmin},{ymin},{xmax},{ymax}&bboxSR=3857&imageSR=3857&size={size},{size}&format=jpg&f=image"
   #   # credit: "Imagery: Example"    # shown in the footer
+  # focus:                     # a serious alert takes over every wall display while it is spoken (README, section 6)
+  #   enabled: true
+  #   kinds: [drone, scanner_drone, alarm, safety, tamper, earthquake_urgent, tsunami_local, emergency]   # default: see KINDS in scenes.py
   # camera_shots:              # a picture from the camera on each person alert, in the Perimeter panel
   #   enabled: true            # local display and remote page; the camera must be in mqtt.unifi.camera_macs
   #   keep_minutes: 30         # on show this long, then deleted here and emptied on the web server
@@ -561,6 +570,11 @@ homekit:
     - {name: Hearth Security, broadcast: security}
     - {name: Hearth Energy, broadcast: energy}
     - {name: Hearth Quiet, type: quiet}
+    # New switches go at the end: Apple Home knows them by their place in this list.
+    # - {name: Hearth Lockdown, type: lockdown}       # needs gatekeeper.enabled
+    # - {name: Hearth Agents, type: agents}           # needs pandemonium.enabled, like the next two
+    # - {name: Hearth Approve, type: approve}
+    # - {name: Hearth Refuse, type: refuse}
   quiet_until: "07:00"
   # homepods: [Kitchen]        # where on-demand briefings play (default: the broadcast's)
   port: 51826
@@ -569,6 +583,29 @@ homekit:
     - "One moment, sir. Gathering the latest."
     - "Right away. Let me see what's new."
     - "Certainly. Bringing you up to date."
+
+# Lockdown: "Hey Siri, turn on Hearth Lockdown" locks every lock in Apple Home (never unlocks), checks the sensors
+# and watches until it is turned off. Needs the JarvisHome bridge app (README, section 7).
+# gatekeeper:
+#   enabled: true
+#   countdown_seconds: 10
+#   skip: []                     # accessories to leave alone, by name
+#   may_be_open: []              # sensors that don't count as open, e.g. [Cat Door]
+
+# Your Claude and Codex sessions, through Pandemonium (https://github.com/wcoekaer/pandemonium). PANDEMONIUM_KEY in .env.
+# pandemonium:
+#   enabled: true
+#   url: https://studio.local:8796
+#   certificate: ~/pandemonium-ca.crt      # its own certificate authority, if it uses one
+#   yes: Hearth Approve          # the names of the two switches, read aloud after a question
+#   no: Hearth Refuse
+
+# Unknown Number: a short text before you think to ask, with its reason. Needs sms: and the calendar helper.
+# foresight:
+#   enabled: true
+#   max_per_day: 2
+#   from: "06:30"
+#   to: "20:30"
 
 # Judgment: the named alert rules look at what else is known before they speak, and say what it probably means
 # ("probably the delivery due today"). One short model call; the rule's own message when no answer comes in time.

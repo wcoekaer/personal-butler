@@ -1,0 +1,195 @@
+<!-- Takeover (scenes.py puts this into the three wall displays): one scene over the whole window while an alert is
+     spoken. An iris closes around what the alert is about; the words stand beside it. The page calls
+     Scene.update(focus, data, get, offset); the scene ends by itself, also when no more data arrives. -->
+<style>
+.scene { position: fixed; inset: 0; z-index: 9; background: #010407; color: #eef9ff; overflow: hidden; cursor: default;
+  font-family: "Chakra Petch", "Avenir Next Condensed", system-ui, sans-serif;
+  --tone: #ffb547; --u: min(1vh, .5625vw);
+  display: grid; grid-template-columns: calc(var(--u) * 92) minmax(0, 1fr); align-items: center; gap: calc(var(--u) * 5); padding: 0 calc(var(--u) * 7) 0 calc(var(--u) * 4); }
+.scene.crit { --tone: #ff5a52; }
+.scene.lockdown { --tone: #6ed6ff; }
+.scene[hidden] { display: none !important; }
+.scene canvas { width: calc(var(--u) * 92); height: calc(var(--u) * 92); display: block; }
+.scene .said { min-width: 0; display: grid; gap: calc(var(--u) * 2.6); max-height: none; -webkit-line-clamp: none; overflow: visible; margin: 0; }
+.scene h1 { margin: 0; font-weight: 600; font-size: calc(var(--u) * 8.4); line-height: .98; letter-spacing: -.01em; color: var(--tone); text-wrap: balance; }
+.scene .far { font-size: calc(var(--u) * 4.2); line-height: 1.1; font-weight: 500; }
+.scene .words { font-size: calc(var(--u) * 3.1); line-height: 1.35; max-width: 34em; color: #bfdbe8; min-height: 2.7em; }
+.scene .words i { font-style: normal; opacity: 0; }
+.scene .words i.on { opacity: 1; }
+.scene .pic { margin: 0; justify-self: start; border: 1px solid var(--tone); background: #000; line-height: 0; }
+.scene .pic img { width: auto; max-width: 100%; max-height: calc(var(--u) * 34); display: block; }
+.scene ol { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(var(--u) * .9); font-size: calc(var(--u) * 2.7); }
+.scene ol li { display: grid; grid-template-columns: calc(var(--u) * 3.4) minmax(0, 1fr); color: #bfdbe8; }
+.scene ol li::before { content: ""; width: calc(var(--u) * 1.3); height: calc(var(--u) * 1.3); border-radius: 50%; align-self: center; border: 2px solid #7ea4b6; }
+.scene ol li.ok::before { background: #5ff0b0; border-color: #5ff0b0; }
+.scene ol li.bad { color: #fff; } .scene ol li.bad::before { background: #ff5a52; border-color: #ff5a52; }
+.scene .left { position: absolute; left: 0; bottom: 0; height: calc(var(--u) * .7); width: 100%; background: var(--tone); transform-origin: 0 50%; }
+.scene .back { position: absolute; right: calc(var(--u) * 4); bottom: calc(var(--u) * 3); font: calc(var(--u) * 1.9) "IBM Plex Mono", ui-monospace, monospace; color: #7ea4b6; background: none; border: 0; cursor: pointer; padding: .4em; }
+.scene .back:focus-visible { outline: 2px solid #eef9ff; }
+@media (prefers-reduced-motion: no-preference) {
+  .scene.enter { animation: scene-in .5s cubic-bezier(.2,.8,.2,1) both; }
+  .scene.leave { animation: scene-out .45s ease-in both; }
+  @keyframes scene-in { from { clip-path: circle(0 at calc(var(--u) * 50) 50%); } to { clip-path: circle(150% at calc(var(--u) * 50) 50%); } }
+  @keyframes scene-out { to { opacity: 0; } }
+}
+@media (max-aspect-ratio: 1/1) {
+  .scene { --u: 1vw; grid-template-columns: minmax(0, 1fr); align-content: center; justify-items: center; padding: 6vw 5vw 14vw; gap: 4vw; }
+  .scene canvas { width: 78vw; height: 78vw; }
+  .scene .said { width: 100%; gap: 3vw; } .scene h1 { font-size: 10vw; } .scene .far { font-size: 6vw; } .scene .words { font-size: 4.6vw; }
+  .scene ol { font-size: 4.4vw; gap: 1.6vw; } .scene ol li { grid-template-columns: 6vw minmax(0, 1fr); }
+  .scene ol li::before { width: 2.4vw; height: 2.4vw; } .scene .pic img { max-height: 40vw; } .scene .back { font-size: 3.6vw; }
+}
+</style>
+<section class="scene" id="scene" hidden role="alert" aria-live="assertive">
+  <canvas id="scene-eye" aria-hidden="true"></canvas>
+  <div class="said">
+    <h1 id="scene-title"></h1>
+    <div class="far" id="scene-far"></div>
+    <div class="words" id="scene-words"></div>
+    <ol id="scene-steps" hidden></ol>
+    <figure class="pic" id="scene-pic" hidden><img id="scene-img" alt=""></figure>
+  </div>
+  <button type="button" class="back" id="scene-back">Back to the display</button>
+  <div class="left" id="scene-left"></div>
+</section>
+<script>
+window.Scene = (function () {
+  "use strict";
+  var el = function (id) { return document.getElementById(id); };
+  var DIRS = { north: 0, northeast: 45, east: 90, southeast: 135, south: 180, southwest: 225, west: 270, northwest: 315 };
+  var still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var on = null, data = {}, began = 0, skew = 0, closed = null, map = null, mapFile = null, pic = null, picId = null, busy = {}, leaving = 0;
+  function now() { return Date.now() / 1000 + skew; }
+  function rgba(hex, a) { var n = parseInt(hex.slice(1), 16); return "rgba(" + (n >> 16) + "," + (n >> 8 & 255) + "," + (n & 255) + "," + a + ")"; }
+  function tone() { return !on ? "#ffb547" : on.level === "crit" ? "#ff5a52" : on.panel === "lockdown" ? "#6ed6ff" : "#ffb547"; }
+
+  function image(url, done, failed) { var i = new Image(); i.onload = function () { done(i); }; i.onerror = failed; i.src = url; }
+  function fetchOnce(key, promise, done) {
+    if (busy[key]) return; busy[key] = true;
+    var free = function () { setTimeout(function () { delete busy[key]; }, 3000); };
+    promise.then(function (url) { image(url, function (i) { delete busy[key]; done(i); }, free); }, free);
+  }
+  function pictures(get) {
+    var m = data.map, x = on && on.camera && (data.shots || []).filter(function (s) { return s.camera === on.camera && s.at >= on.since - 60; })[0];
+    if (m && m.file && m.file !== mapFile) fetchOnce("map", get("map", m), function (i) { map = { img: i, miles: m.miles || 3 }; mapFile = m.file; });
+    if (x && x.id !== picId) fetchOnce("shot", get("shot", x), function (i) { pic = i; picId = x.id; if (on) { el("scene-img").src = i.src; el("scene-img").alt = "The " + x.camera + " camera at " + x.time; el("scene-pic").hidden = false; } });
+  }
+
+  // ---------- the eye ----------
+  function eye(t) {
+    var c = el("scene-eye"), d = Math.min(window.devicePixelRatio || 1, 2), w = Math.round(c.clientWidth * d);
+    if (!w) return;
+    if (c.width !== w) { c.width = c.height = w; }
+    var g = c.getContext("2d"), col = tone(), R = w / 2, age = t - began;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, w, w); g.translate(R, R);
+    var open = still ? 1 : Math.min(1, age / 1.1); open = 1 - Math.pow(1 - open, 3);
+    var spin = still ? 0 : age, r = R * .66;
+    // the outer rings: ticks, and segments that turn against each other and close in when the scene begins
+    g.lineCap = "butt";
+    for (var i = 0; i < 180; i++) { var a = i * Math.PI / 90, long = i % 15 === 0;
+      g.strokeStyle = rgba(col, long ? .8 : .28); g.lineWidth = w / 900;
+      g.beginPath(); g.moveTo(Math.sin(a) * R * (long ? .93 : .95), -Math.cos(a) * R * (long ? .93 : .95)); g.lineTo(Math.sin(a) * R * .97, -Math.cos(a) * R * .97); g.stroke(); }
+    [[.885, 5, .055, .16, .9], [.835, 3, .022, -.27, .55], [.79, 9, .012, .09, .8]].forEach(function (k, n) {
+      var rr = R * (k[0] + (1 - open) * (.25 + n * .12)), span = Math.PI * 2 / k[1];
+      g.strokeStyle = rgba(col, k[4] * open); g.lineWidth = R * k[2];
+      for (var s = 0; s < k[1]; s++) { var b = s * span + spin * k[3] + n; g.beginPath(); g.arc(0, 0, rr, b, b + span * (n === 1 ? .34 : .72)); g.stroke(); } });
+    // aperture blades
+    if (open < 1) { g.fillStyle = "#010407"; g.strokeStyle = rgba(col, .5); g.lineWidth = w / 700;
+      for (var p = 0; p < 8; p++) { g.save(); g.rotate(p * Math.PI / 4 + open * 1.1); g.beginPath(); g.moveTo(r * open * 1.05, -R); g.lineTo(R, -R * .2); g.lineTo(R, R); g.lineTo(r * open * 1.05, r * .55); g.closePath(); g.stroke(); g.restore(); } }
+    g.save(); g.beginPath(); g.arc(0, 0, r * Math.max(.02, open), 0, 7); g.clip();
+    ({ airspace: radar, perimeter: camera, hazard: bearing, house: pulse, lockdown: lock }[on.panel] || pulse)(g, r, spin, col, t);
+    g.restore();
+    g.strokeStyle = rgba(col, .95); g.lineWidth = w / 300; g.beginPath(); g.arc(0, 0, r * Math.max(.02, open), 0, 7); g.stroke();
+  }
+  function text(g, s, x, y, size, color, weight) { g.font = (weight || 600) + " " + size + 'px "Chakra Petch", system-ui, sans-serif'; g.fillStyle = color; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(s, x, y); }
+  function rings(g, r, col, n) { g.strokeStyle = rgba("#6ed6ff", .34); g.lineWidth = r / 260; for (var i = 1; i <= n; i++) { g.beginPath(); g.arc(0, 0, r * i / n, 0, 7); g.stroke(); }
+    g.beginPath(); g.moveTo(-r, 0); g.lineTo(r, 0); g.moveTo(0, -r); g.lineTo(0, r); g.stroke(); }
+  function radar(g, r, spin, col) {
+    var far = Math.max(3, Math.ceil((on.miles || 0) * 1.25)), at = function (m, dir) { var a = ((DIRS[dir] || 0) - 90) * Math.PI / 180, q = Math.min(m, far) / far * r; return [q * Math.cos(a), q * Math.sin(a)]; };
+    g.fillStyle = "#03101a"; g.fillRect(-r, -r, 2 * r, 2 * r);
+    if (map) { var m = r * map.miles / far; g.globalAlpha = .8; g.drawImage(map.img, -m, -m, 2 * m, 2 * m); g.globalAlpha = 1; g.fillStyle = "rgba(2,16,28,.38)"; g.fillRect(-r, -r, 2 * r, 2 * r); }
+    rings(g, r, col, 3);
+    var ang = spin * 1.9 - Math.PI / 2;
+    for (var k = 0; k < 40; k++) { g.fillStyle = "rgba(110,214,255," + (.2 * (1 - k / 40)).toFixed(3) + ")"; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r, ang - (k + 1) * .03, ang - k * .03); g.closePath(); g.fill(); }
+    text(g, "N", 0, -r * .92, r * .075, "#dcf5ff"); text(g, far + " mi", r * .86, -r * .05, r * .055, "#dcf5ff", 500);
+    [["nearby", "#ff7a2f"], ["aircraft", "#ff5a52"], ["drones", "#ffb547"]].forEach(function (z) { ((data.air || {})[z[0]] || []).forEach(function (b) {
+      if (b.miles == null || !b.dir || b.recent === false) return; var q = at(b.miles, b.dir); g.fillStyle = z[1]; g.beginPath(); g.arc(q[0], q[1], r * .018, 0, 7); g.fill(); }); });
+    g.fillStyle = "#6ed6ff"; g.beginPath(); g.arc(0, 0, r * .016, 0, 7); g.fill();
+    if (on.miles != null && on.dir) { var p = at(on.miles, on.dir), beat = still ? .3 : spin * 1.1 % 1, s = r * .075;   // what this is about: marked, and tied to the house
+      g.strokeStyle = rgba(col, .8); g.lineWidth = r / 160; g.setLineDash([r * .02, r * .02]); g.beginPath(); g.moveTo(0, 0); g.lineTo(p[0], p[1]); g.stroke(); g.setLineDash([]);
+      g.fillStyle = col; g.beginPath(); g.arc(p[0], p[1], r * .028, 0, 7); g.fill();
+      g.strokeStyle = rgba(col, 1 - beat); g.lineWidth = r / 110; g.beginPath(); g.arc(p[0], p[1], r * (.03 + beat * .14), 0, 7); g.stroke();
+      g.strokeStyle = "#fff"; [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (k) { g.beginPath(); g.moveTo(p[0] + k[0] * s, p[1] + k[1] * s * .5); g.lineTo(p[0] + k[0] * s, p[1] + k[1] * s); g.lineTo(p[0] + k[0] * s * .5, p[1] + k[1] * s); g.stroke(); }); }
+  }
+  function camera(g, r, spin, col) {
+    g.fillStyle = "#03101a"; g.fillRect(-r, -r, 2 * r, 2 * r);
+    if (pic) { var k = Math.max(2 * r / pic.naturalWidth, 2 * r / pic.naturalHeight), w = pic.naturalWidth * k, h = pic.naturalHeight * k; g.drawImage(pic, -w / 2, -h / 2, w, h); }
+    else { rings(g, r, col, 4); text(g, on.camera || "Camera", 0, -r * .06, r * .15, "#eef9ff"); text(g, "picture on its way", 0, r * .12, r * .075, "#7ea4b6", 500); }
+    var y = still ? 0 : Math.sin(spin * 1.4) * r * .9; g.strokeStyle = rgba(col, .6); g.lineWidth = r / 160; g.beginPath(); g.moveTo(-r, y); g.lineTo(r, y); g.stroke();
+  }
+  function bearing(g, r, spin, col) {
+    g.fillStyle = "#0a0a10"; g.fillRect(-r, -r, 2 * r, 2 * r); rings(g, r, col, 4);
+    for (var i = 0; i < 4; i++) { var q = still ? (i + 1) / 4 : (spin * .28 + i / 4) % 1; g.strokeStyle = rgba(col, .7 * (1 - q)); g.lineWidth = r / 60; g.beginPath(); g.arc(0, 0, r * q, 0, 7); g.stroke(); }
+    if (on.dir && DIRS[on.dir] != null) { g.save(); g.rotate(DIRS[on.dir] * Math.PI / 180); g.fillStyle = col; g.beginPath(); g.moveTo(0, -r * .93); g.lineTo(r * .09, -r * .7); g.lineTo(-r * .09, -r * .7); g.closePath(); g.fill(); g.restore(); }
+    var big = on.mag != null ? "M" + on.mag : on.miles != null ? String(Math.round(on.miles)) : "!", small = on.mag != null ? "magnitude" : on.miles != null ? "miles away" : "";
+    text(g, big, 0, -r * .03, r * (big.length > 3 ? .42 : .56), "#fff"); if (small) text(g, small, 0, r * .3, r * .095, "#bfdbe8", 500);
+  }
+  function pulse(g, r, spin, col) {
+    g.fillStyle = "#100506"; g.fillRect(-r, -r, 2 * r, 2 * r); var q = still ? .5 : Math.pow(Math.sin(spin * 2.6) * .5 + .5, 2);
+    var z = g.createRadialGradient(0, 0, 0, 0, 0, r); z.addColorStop(0, rgba(col, .35 + q * .45)); z.addColorStop(1, rgba(col, 0)); g.fillStyle = z; g.fillRect(-r, -r, 2 * r, 2 * r);
+    g.strokeStyle = "#fff"; g.lineWidth = r * .035; g.lineJoin = "round"; g.beginPath(); g.moveTo(0, -r * .5); g.lineTo(r * .5, r * .34); g.lineTo(-r * .5, r * .34); g.closePath(); g.stroke();
+    text(g, "!", 0, r * .07, r * .5, "#fff"); var where = on.room || on.accessory || on.place; if (where) text(g, String(where).slice(0, 26), 0, r * .56, r * Math.min(.14, 2 / String(where).length), "#fff");
+  }
+  function lock(g, r, spin, col) {
+    g.fillStyle = "#03101a"; g.fillRect(-r, -r, 2 * r, 2 * r); rings(g, r, col, 5);
+    var left = on.at_zero ? on.at_zero - now() : 0;
+    if (left > 0) { var part = Math.min(1, left / 10); g.strokeStyle = col; g.lineWidth = r * .07; g.beginPath(); g.arc(0, 0, r * .84, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * part); g.stroke(); text(g, String(Math.ceil(left)), 0, r * .03, r * .95, "#fff"); return; }
+    var done = still ? 1 : Math.min(1, (on.at_zero ? -left : 9) / .5), y = -r * .16 * (1 - done);
+    g.strokeStyle = "#fff"; g.lineWidth = r * .085; g.beginPath(); g.moveTo(-r * .2, r * -.02); g.lineTo(-r * .2, -r * .2 + y); g.arc(0, -r * .2 + y, r * .2, Math.PI, 0); g.lineTo(r * .2, r * -.02); g.stroke();
+    g.fillStyle = "#fff"; g.fillRect(-r * .34, -r * .06, r * .68, r * .5); g.fillStyle = "#03101a"; g.beginPath(); g.arc(0, r * .16, r * .07, 0, 7); g.fill(); g.fillRect(-r * .028, r * .16, r * .056, r * .15);
+  }
+
+  // ---------- the words ----------
+  function far() { var x = []; if (on.panel !== "hazard" && on.miles != null) x.push(on.miles + (on.miles === 1 ? " mile" : " miles")); else if (on.mag != null && on.miles != null) x.push(Math.round(on.miles) + " miles");
+    if (on.dir) x.push(on.dir); var a = x.join(" "); return a ? a.charAt(0).toUpperCase() + a.slice(1) : on.camera || on.place || on.room || ""; }
+  function write() {
+    el("scene-title").textContent = on.title || "Alert"; el("scene-far").textContent = far(); el("scene-far").hidden = !far();
+    var box = el("scene-words"); box.textContent = "";
+    String(on.text || "").split(/(\s+)/).forEach(function (w) { var i = document.createElement("i"); i.textContent = w; if (still) i.className = "on"; box.appendChild(i); });
+  }
+  function steps() {
+    var list = el("scene-steps"), rows = on.steps || [], key = JSON.stringify(rows); list.hidden = !rows.length;
+    if (list._key === key) return; list._key = key; list.textContent = "";
+    rows.forEach(function (s) { var li = document.createElement("li"); li.className = s.state || ""; li.textContent = s.text; list.appendChild(li); });
+  }
+  function frame() {
+    if (!on) return;
+    var t = performance.now() / 1000, left = on.until - now();
+    if (left <= 0) { end(); return; }
+    var w = el("scene-words").childNodes, n = Math.min(w.length, Math.floor((t - began - .5) * 9)); for (var i = 0; i < n; i++) w[i].className = "on";
+    el("scene-left").style.transform = "scaleX(" + Math.max(0, Math.min(1, left / Math.max(1, on.until - on.since))) + ")";
+    if (!document.hidden) eye(t);
+    requestAnimationFrame(frame);
+  }
+  function end() {
+    if (!on) return; on = null; var s = el("scene"); s.classList.remove("enter"); s.classList.add("leave");
+    clearTimeout(leaving); leaving = setTimeout(function () { s.hidden = true; s.classList.remove("leave"); }, still ? 0 : 430);
+  }
+  el("scene-back").addEventListener("click", function () { if (on) { closed = on.id; end(); } });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && on) { closed = on.id; end(); } });
+
+  return { showing: function () { return on && on.id; },
+    update: function (focus, more, get, at) {
+      if (at) skew = at - Date.now() / 1000;                        // the clock of the house counts, not this one's
+      if (!focus || focus.until <= now()) { if (on) end(); return; }
+      if (focus.id === closed) return;
+      data = more || {};
+      var fresh = !on || on.id !== focus.id, said = !on || on.text !== focus.text || on.title !== focus.title; on = focus;
+      if (fresh) { clearTimeout(leaving); began = performance.now() / 1000; pic = null; picId = null; el("scene-pic").hidden = true; }
+      if (fresh || said) write();
+      steps(); if (get) pictures(get);
+      var s = el("scene"); s.className = "scene " + (focus.level || "") + " " + (focus.panel || "") + (fresh ? " enter" : ""); s.hidden = false;
+      if (fresh) requestAnimationFrame(frame);
+    } };
+})();
+</script>

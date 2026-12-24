@@ -23,6 +23,10 @@ background service and:
   outdoor air, a new flight restriction, a low or circling helicopter.
 - **Siri.** "Hey Siri, turn on Hearth Update" runs a briefing on demand. Other switches
   run a security sweep, an energy report or quiet mode.
+- **Questions.** "What happened at two o'clock?" gets an answer put together from the cameras, doors, locks, drones,
+  packages and new devices on the network.
+- **Lockdown.** One switch locks every lock, checks the sensors, says what is still open, and watches until you end it.
+- **Takeover.** When something serious happens, every wall display cuts to the same scene while it is spoken.
 - **Special briefings.** There's a 7:00 overnight security recap, a 21:00 energy summary,
   a 22:00 security sweep and a Sunday weekly recap.
 
@@ -111,6 +115,8 @@ a file. `.env.example` lists them all.
 | `UNIFI_HOST`, `UNIFI_USERNAME`, `UNIFI_PASSWORD` | the UniFi gateway, for the network display (`netwatch`; a local account with the least access that works, see section 10) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | emailing the briefing audio (`email_reports`; e.g. an iCloud app-specific password) |
 | `CLICKSEND_USERNAME`, `CLICKSEND_API_KEY` | texting alerts by SMS (`sms`; ClickSend Dashboard > Developers > API credentials) |
+| `PANDEMONIUM_KEY` | the house key of [Pandemonium](https://github.com/wcoekaer/pandemonium) (`pandemonium`; made on that machine, see section 7) |
+| `HIBP_API_KEY` | only for the breach check of the identity guard (`feeds.identity.breaches`; a paid key of haveibeenpwned.com) |
 | `JARVIS_TEAM_ID`, `JARVIS_BUNDLE_PREFIX` | code signing for the JarvisHome bridge |
 
 ## 4. Configuration (`config.yaml`)
@@ -137,8 +143,11 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `email_reports` | email a briefing's audio (`to`, `broadcasts`, `format`) after it plays |
 | `infrastructure` | daily patch check of your servers over SSH, mailed each morning and shown on the HUD; with `update.enabled`, then cleans up and updates them (packages and Ksplice, never a reboot) and mails what was done (section 5) |
 | `sms` | text alerts by SMS through ClickSend (`to`, filters, cost guards; section 6) |
+| `foresight` | the short text before you think to ask: at most two a day, each with its reason (section 6) |
+| `gatekeeper` | the lockdown: countdown, locks to leave alone, doors that may be open (section 7) |
+| `pandemonium` | "What do my agents need?" and a spoken yes or no to your Claude and Codex sessions (section 7) |
 | `overnight` | the window (`from`/`to`) the 07:00 overnight recap covers |
-| `hud` | wall display: port, refresh, remote publishing, `music`, `camera_shots` (a picture of each person alert), `radar_map` (satellite picture under the radar) |
+| `hud` | wall display: port, refresh, remote publishing, `music`, `focus` (serious alerts take over the screens), `camera_shots` (a picture of each person alert), `radar_map` (satellite picture under the radar) |
 | `netwatch` | the network display, a second wall display with its own service: port, home services to watch, alert thresholds, remote publishing (section 10) |
 | `minions` | the minions display, a third one: the machines your Claude and Codex sessions run on, names for your subscriptions, remote publishing (section 10) |
 | other | `log_file`, `archive_dir` (briefing scripts), `context_file`, `memory_count`, `flourish_probability`, `failure_message` |
@@ -411,6 +420,59 @@ calendar around now, and how often the same thing happened in a day. One short m
   boxes". That sends the picture to your LLM provider; cameras that are not named are never sent. It is told not to say
   or guess who somebody is.
 
+### Takeover: every screen shows the same scene
+
+With `hud.focus.enabled`, a serious alert takes over all three wall displays for as long as it is spoken (`scenes.py`,
+`hud/scene.html`): the radar with the satellite map and the drone marked, the camera's picture, the distance and direction of an
+earthquake, the alarm and its room, or the countdown of a lockdown. It ends by itself; a click or Esc sends one display back.
+
+- What takes over: drones, smoke, CO and leak alarms, tampering, urgent earthquakes, tsunami and emergency messages, and
+  lockdowns. `hud.focus.kinds` replaces that list. A person on a camera takes over only during a lockdown, unless you add
+  `detection`.
+- The network and minions displays are services of their own. Jarvis leaves the scene for them in
+  `~/Library/Caches/jarvis/scene.json`; on the web host they read the pictures from the house display's folder, which are encrypted with
+  the same key.
+
+### Reconstruct: what happened at two o'clock?
+
+    ./jarvis ask "What happened at 2 pm?" --lines
+
+Jarvis puts everything the house noticed in that time on one line of time (`reconstruct.py`): people on cameras, doors and locks,
+drones and aircraft, alarms, packages, new devices on the network (from the network display, section 10), and what it said or kept to itself. A model
+answers from those lines only and has to name the ones it used; without an answer the timeline is summed up by code. It
+understands "at two", "last night", "between 1 and 3 pm", "yesterday evening", "in the last hour", "on Tuesday"; a question
+without a time is about the last 24 hours and right now. It goes back as far as the journal (`memory.retention_days`).
+
+It knows this house and its own network only. It says "a person", never who, and it has no eyes anywhere else.
+
+**From Siri:** make a Shortcut that asks for text, then *Get Contents of URL* `http://<this-mac>:8790/ask?token=<HUD_TOKEN>&q=<the text>`, then
+*Speak Text*. The address answers in plain text and works on your own network only.
+
+### Unknown Number: a text before you think to ask
+
+> Leave at 7:40 instead of 8.
+> (Accident at Sand Hill Road, and the dentist is at 8:30)
+
+With `foresight.enabled`, Jarvis lays what you are about to do (calendar, reminders, a package) beside what is going on (traffic,
+weather, airport notices, open doors, the home battery, the cars) every few minutes (`foresight.py`). Code decides whether there is
+anything new to connect; only then does a model look, and it has to name two facts of different kinds. At most
+`max_per_day` (2) texts, at least three hours apart, between `from` and `to`, never in quiet mode, always with the reason. Texts with links,
+codes or orders to unlock are thrown away. It needs `sms`. Travel times are not guessed.
+
+### Identity guard: is somebody pretending to be you?
+
+`feeds.identity` watches the domains you name (`identity.py`) for what somebody would have to change or make to pose as you:
+
+| Watches | Announced | Source |
+|---|---|---|
+| certificates | one from an issuer you never used, or for a name never seen before | public logs, through Cert Spotter |
+| DNS | changed name servers, mail servers, CAA, SPF or DMARC; a host that points to a network it never pointed to | DNS over HTTPS |
+| registration | another registrar, the transfer lock gone, 30 and 7 days before it runs out | RDAP |
+| lookalikes | a newly registered name one slip away from yours (`examp1e.org`) | DNS over HTTPS |
+| breaches | off unless you add `breaches.emails` and `HIBP_API_KEY`: **your addresses are sent to that service** | Have I Been Pwned |
+
+The first look only learns what is normal. A DNS change counts when it is still there an hour later.
+
 ### Alerts by SMS (ClickSend)
 
 With `sms.enabled`, every alert Jarvis speaks is also sent as a text to the numbers in
@@ -459,6 +521,11 @@ own Siri name:
 | Hearth Security | the security sweep: unlocked locks, open doors and gates, internet, cameras |
 | Hearth Energy | Powerpack, solar, house load, battery runway, tomorrow's solar outlook |
 | Hearth Quiet | no scheduled updates or non-urgent alerts until switched off or `quiet_until` |
+| Hearth Lockdown | locks the house and watches it until you turn it off (below) |
+| Hearth Agents | says what your Claude and Codex sessions wait for (below) |
+| Hearth Approve, Hearth Refuse | says yes or no to the question that was just read to you |
+
+New switches go at the end of `homekit.switches`; Apple Home picks them up after a restart, without pairing again.
 
 A briefing switch plays a short acknowledgement, runs its broadcast and turns itself off.
 Pairing state is kept in `~/Library/Application Support/jarvis/homekit.state`; deleting it
@@ -466,6 +533,29 @@ means re-pairing.
 
 **Battery runway** (energy briefing and 21:00 update): the energy remaining divided by the
 last hour's average house load, to 20% and to empty, ignoring further solar.
+
+### Lockdown
+
+"Hey Siri, turn on Hearth Lockdown", or `./jarvis lockdown on` (`gatekeeper.py`):
+
+1. It counts down from ten on every display. Turning the switch off stops it.
+2. It locks every lock in Apple Home and closes every garage door that Apple Home can close, and shuts Pandemonium's door to the
+   internet when that is set up. A plain relay switch on a garage door is not touched: it can't tell open from closed.
+3. It reads the sensors, and says and texts what is locked and what is still open. It goes by the sensors, not by what it ordered.
+4. Until you turn it off: a door that opens, a lock that opens or a person on a camera takes over the screens, and doors and locks are
+   announced at any hour.
+
+It can only make the house tighter. The bridge app takes one order, "secure"; there is none to unlock or to open, so
+nobody on your MQTT broker can use it for that. Ending the lockdown unlocks nothing. Locks can always be opened by hand from the
+inside. The order needs the JarvisHome bridge below, built with this version.
+
+### Your coding agents
+
+With [Pandemonium](https://github.com/wcoekaer/pandemonium) running, "Hey Siri, turn on Hearth Agents" says what your Claude and Codex
+sessions wait for and reads the oldest question. "Hearth Approve" or "Hearth Refuse" answers that one question, within three
+minutes, once. Pandemonium decides what a spoken yes may do: only commands that read, build or test. Everything else has to be
+answered on a screen, and Hearth says so. Hearth never says a wake word out loud, whoever wrote the text, so that a speaker can't
+answer in your place. The key it uses can do nothing else and works only on your own network.
 
 ### JarvisHome: Apple Home → MQTT bridge
 
@@ -748,6 +838,11 @@ Apple's HomeView has no third-party SDK or App Store (launch, Nov 2026): third-p
 content comes only from a paired iPhone (small widgets, CarPlay audio/video apps). The
 display is therefore a web page; check that HomeView's Safari keeps it on screen.
 
+**The hidden console.** There is a small π in the corner of the local display. Control-Shift-click it (or hold it for a second and a
+half on a touch screen) to see everything Jarvis hears, live, and what it makes of it: what it said, what it kept to itself and
+which rule or limit was the reason. You can ask it questions there too. It needs `HUD_TOKEN`, is not on the remote page,
+and leaves out whatever looks like a password, key or token. Nothing of it is written to disk.
+
 ### Network display
 
 `netwatch/` is a second wall display, in the same style, for the network itself: a UniFi gateway
@@ -928,6 +1023,12 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
 - **Oracle Cloud alerts:** `helpers/oci_alerts_setup.py` only creates topics, alarms, event rules and
   announcement subscriptions; it reads nothing from machines or databases. The alert address you give it is
   stored in OCI (the email subscriptions). Names of firing resources reach the display and its remote page.
+- **Questions** (`ask`): the timeline of the time you ask about goes to your LLM provider with the question: camera
+  and accessory names, doors, times and what was said, no pictures.
+- **Foresight** (`foresight`, off unless enabled): titles of your calendar entries and reminders of the next 18 hours go to your LLM
+  provider when there is something to connect them with.
+- **Identity guard** (`feeds.identity`, off unless enabled): the names of your domains, and names that look like them, go to Cert Spotter,
+  an RDAP server and a DNS resolver. Email addresses leave the Mac only for the breach check, which is off unless you set it up.
 - **API keys:** they never appear in logs; services whose responses echo keys are never
   logged.
 - **Pairing state:** briefing text, alert history and the HomeKit pairing state stay

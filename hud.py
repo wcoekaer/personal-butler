@@ -20,8 +20,13 @@ import hashlib
 import json
 import logging
 import os
+from contextlib import contextmanager
 from pathlib import Path
+import time
 from typing import Dict, List, Optional
+
+import scenes
+from tap import TAP
 
 log = logging.getLogger("jarvis")
 
@@ -515,7 +520,7 @@ def push_remote(rcfg: dict, status: dict, page_hash: Dict[str, str]) -> None:
     key = os.environ.get("HUD_REMOTE_KEY", "")
     if not key:
         raise RuntimeError("HUD_REMOTE_KEY not set in .env")
-    html = PAGE.read_bytes()
+    html = scenes.page(PAGE).encode()
     digest = hashlib.sha1(html).hexdigest()
     if page_hash.get("page") != digest:
         ssh_put(rcfg, "index.html", html)
@@ -566,7 +571,7 @@ def write_status_file(status: dict) -> None:
 
 HISTORY_FILE = STATUS_FILE.with_name("hud-history.json")
 AUDIO_DIR = STATUS_FILE.with_name("hud-audio")
-LIVE: dict = {"clients": set(), "audio": None, "cfg": None, "page_hash": {}}
+LIVE: dict = {"clients": set(), "audio": None, "cfg": None, "page_hash": {}, "focus": None, "wake": None, "tasks": set()}
 
 
 def _load_history() -> list:
@@ -659,7 +664,83 @@ def _augment(status: dict) -> dict:
     radar = LIVE.get("map")          # satellite picture under the airspace radar (radarmap.py)
     if radar and radar.ready():
         status["radar_map"] = radar.info()
+    scene = current_focus()          # what has taken over the screens (scenes.py)
+    if scene:
+        status["focus"] = scene
     return status
+
+
+# --------------------------------------------------------------------------- takeover
+
+def clock() -> float:
+    return time.time()
+
+
+def current_focus() -> Optional[dict]:
+    scene = LIVE.get("focus")
+    return scene if scene and scene["until"] > clock() else None
+
+
+def _show_now(j, cfg: dict) -> None:
+    """Hand the displays the scene at once instead of at the next refresh."""
+    async def show():
+        await _broadcast(_augment(build_status(j, cfg)))
+
+    async def remote():
+        await refresh_remote(j, cfg)
+
+    for job in (show, remote):
+        task = asyncio.get_running_loop().create_task(job())
+        LIVE.setdefault("tasks", set()).add(task)
+
+        def done(t):
+            LIVE["tasks"].discard(t)
+            if not t.cancelled() and t.exception():
+                logging.getLogger("jarvis.hud").warning("could not show the scene: %s", t.exception())
+        task.add_done_callback(done)
+    if LIVE.get("wake"):
+        LIVE["wake"].set()               # serve() leaves it for the other displays
+
+
+def take_over(j, cfg: dict, ev: dict, text: str, seconds: float = scenes.LONGEST_S) -> Optional[dict]:
+    """Put a scene on the screens. Returns it, or None when this event doesn't get one."""
+    hcfg = cfg.get("hud") or {}
+    fcfg = hcfg.get("focus") or {}
+    if not (hcfg.get("enabled") and fcfg.get("enabled")):
+        return None
+    kinds = fcfg.get("kinds")
+    desk = getattr(j, "DESK", None)
+    if desk and desk.gate.on:                    # a lockdown: a person on a camera takes over as well
+        kinds = list(scenes.KINDS if kinds is None else kinds) + ["detection", "lockdown", "lockdown_breach"]
+    scene = scenes.scene_for(ev, text, kinds)
+    if scene:
+        now = clock()
+        scene.update(id="%x" % int(now * 1000), since=now, until=now + seconds)
+        LIVE["focus"] = scene
+        _show_now(j, cfg)
+    return scene
+
+
+@contextmanager
+def focus(j, cfg: dict, ev: dict, text: str):
+    """The screens show what an alert is about, for as long as it is spoken and a moment longer.
+    Whatever goes wrong here, the alert is spoken."""
+    warn = logging.getLogger("jarvis.hud").warning
+    scene = None
+    try:
+        scene = take_over(j, cfg, ev or {}, text)
+    except Exception as e:
+        warn("no scene for this alert: %s", e)
+    try:
+        yield
+    finally:
+        if scene is not None:
+            try:
+                if LIVE.get("focus") is scene:      # not when the next one has taken over
+                    LIVE["focus"] = dict(scene, until=max(clock() + scenes.AFTER_S, scene["since"] + scenes.SHORTEST_S))
+                    _show_now(j, cfg)
+            except Exception as e:
+                warn("the scene stays until its time is over: %s", e)
 
 
 async def _broadcast(msg: dict) -> None:
@@ -742,7 +823,7 @@ async def serve(j, cfg: dict) -> None:
     async def index(request):
         if not authorized(request):
             return web.Response(status=401, text="Add ?token=... to the address (HUD_TOKEN in .env).")
-        html = PAGE.read_text().replace("<!--JARVIS_SOURCE-->",
+        html = scenes.page(PAGE).replace("<!--JARVIS_SOURCE-->",
                                         '<script>window.JARVIS_SOURCE = "ws";</script>')
         resp = web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
         if token and request.query.get("token") == token:
@@ -780,6 +861,58 @@ async def serve(j, cfg: dict) -> None:
         # the file name changes with the picture, so it can be cached for good
         return web.FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
+    def insider(request) -> bool:
+        """For what says more than the display does: only with a token, also when the display itself has none."""
+        return bool(token) and authorized(request)
+
+    async def ask(request):
+        """GET /ask?q=What+happened+at+2+pm&token=... -> the answer as plain text, e.g. for a Siri Shortcut."""
+        if not insider(request):
+            return web.Response(status=401, text="This needs HUD_TOKEN in .env, and ?token=... in the address.")
+        desk = getattr(j, "DESK", None)
+        if not desk:
+            return web.Response(status=503, text="I'm still starting.")
+        answer = await desk.ask(request.query.get("q", ""))
+        return web.Response(text=answer["text"], headers={"Cache-Control": "no-store"})
+
+    async def console(request):
+        """The hidden console (the π in the corner): what Jarvis hears, says and keeps to itself, live."""
+        if not insider(request):
+            return web.Response(status=401)
+        ws = web.WebSocketResponse(heartbeat=30)
+        await ws.prepare(request)
+        loop, lines, desk = asyncio.get_running_loop(), asyncio.Queue(maxsize=400), getattr(j, "DESK", None)
+
+        def put(line):
+            if not lines.full():              # a flood is not worth falling behind for
+                lines.put_nowait(line)
+        stop = TAP.listen(lambda line: loop.call_soon_threadsafe(put, line))
+
+        async def pump():
+            while True:
+                batch = [await lines.get()]
+                await asyncio.sleep(.15)
+                while not lines.empty() and len(batch) < 60:
+                    batch.append(lines.get_nowait())
+                await ws.send_str(json.dumps({"lines": batch, "heard": TAP.heard}))
+        await ws.send_str(json.dumps({"lines": TAP.recent()[-250:], "heard": TAP.heard,
+                                      "rules": [r.get("name", r["kind"]) for r in cfg.get("alerts") or [] if r.get("enabled", True)]}))
+        sending = asyncio.ensure_future(pump())
+        try:
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    break
+                try:
+                    question = str(json.loads(msg.data)["ask"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                answer = await desk.ask(question) if desk else {"text": "I'm still starting.", "rows": []}
+                await ws.send_str(json.dumps({"answer": answer}))
+        finally:
+            stop()
+            sending.cancel()
+        return ws
+
     async def ws_handler(request):
         if not authorized(request):
             return web.Response(status=401)
@@ -803,6 +936,8 @@ async def serve(j, cfg: dict) -> None:
     app.router.add_get("/shots/{name}", shot)
     app.router.add_get("/map/{name}", radar_map)
     app.router.add_get("/ws", ws_handler)
+    app.router.add_get("/pi", console)
+    app.router.add_get("/ask", ask)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     host, port = hcfg.get("bind", "0.0.0.0"), int(hcfg.get("port", 8790))
@@ -817,7 +952,8 @@ async def serve(j, cfg: dict) -> None:
     import radarmap
     LIVE["map"] = radarmap.RadarMap(cfg)
     last_file = 0.0
-    page_mtime = PAGE.stat().st_mtime
+    page_mtime = scenes.changed_at(PAGE)
+    LIVE["wake"] = asyncio.Event()
     every = float(hcfg.get("push_seconds", 3))
     while True:
         try:
@@ -833,7 +969,9 @@ async def serve(j, cfg: dict) -> None:
             if digest != current["hash"]:
                 current["hash"] = digest
                 await _broadcast(status)
-            mtime = PAGE.stat().st_mtime
+            if status.get("focus"):
+                await asyncio.to_thread(scenes.share, status)
+            mtime = scenes.changed_at(PAGE)
             if mtime != page_mtime:          # page edited: tell open displays to reload
                 page_mtime = mtime
                 await _broadcast({"type": "reload"})
@@ -858,4 +996,8 @@ async def serve(j, cfg: dict) -> None:
                         log.warning("HUD remote push failed: %s", e)
         except Exception as e:
             log.warning("HUD update failed: %s", e)
-        await asyncio.sleep(every)
+        try:
+            await asyncio.wait_for(LIVE["wake"].wait(), every)
+        except asyncio.TimeoutError:
+            pass
+        LIVE["wake"].clear()

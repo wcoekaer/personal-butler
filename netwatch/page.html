@@ -274,6 +274,7 @@ footer.foot::before { top: 0; }
 <div id="gate" class="gate" hidden><div class="brand"><span class="dot"></span><span class="brand-name">HEARTH</span></div><div id="gate-msg">Connecting…</div></div>
 <div id="tip" class="tip" hidden></div>
 
+<!--SCENE-->
 <script>
 (function () {
   "use strict";
@@ -586,6 +587,7 @@ footer.foot::before { top: 0; }
   var ICON = { crit: "▲", warn: "●", info: "○" };
 
   function render(s) {
+    scene(s);
     last = s; $("gate").hidden = true;
     if (!booted) { booted = true; document.body.classList.add("booted"); setTimeout(function () { document.body.classList.remove("booted"); }, 1200); }
     if (s.assistant && s.assistant !== shown) { shown = s.assistant; document.querySelectorAll(".brand-name").forEach(function (e) { e.textContent = shown.toUpperCase(); }); document.title = shown + " Network"; }
@@ -688,6 +690,12 @@ footer.foot::before { top: 0; }
     $("credit").textContent = "Map: Natural Earth";
     fresh(); markOverflow(); if (reduce) still();
   }
+  // the takeover scene (scenes.py): its pictures come from this service, or from the folder of the house display
+  var sceneFile = null;
+  function scene(s) {
+    var x = s.scene || {};
+    if (window.Scene) Scene.update(x.focus, x, function (what, f) { return sceneFile ? sceneFile(what, f, x.from) : Promise.reject(); }, s.generated_at);
+  }
   function gate(msg) { $("gate").hidden = false; $("gate-msg").textContent = msg; $("fresh").textContent = msg; }
   tick(); setInterval(tick, 1000); fitStage(); requestAnimationFrame(loop);
 
@@ -695,6 +703,7 @@ footer.foot::before { top: 0; }
   // A page nobody can see asks for nothing: the service works harder while someone is watching.
   var seen = function (fn) { if (!document.hidden) fn(); else document.addEventListener("visibilitychange", function again() { if (document.hidden) return; document.removeEventListener("visibilitychange", again); fn(); }); };
   if (window.NETWATCH_SOURCE === "ws") {
+    sceneFile = function (what, f) { return Promise.resolve("scene/" + encodeURIComponent(what === "map" ? f.file : f.id + ".jpg") + location.search); };
     var connect = function () {
       var ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws" + location.search);
       ws.onmessage = function (m) { var d; try { d = JSON.parse(m.data); } catch (e) { return; } if (d.type === "reload") location.reload(); else render(d); };
@@ -711,6 +720,11 @@ footer.foot::before { top: 0; }
     if (!window.DecompressionStream) { gate("This browser is too old for the display. Update it, or use another one."); return; }
     var b64 = function (s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); };
     var keyP = crypto.subtle.importKey("raw", b64(m[1]), "AES-GCM", false, ["decrypt"]), tag = null;
+    sceneFile = function (what, f, from) {
+      return !from ? Promise.reject() : fetch(from + (what === "map" ? "map.enc" : "shot-" + f.slot + ".enc") + "?t=" + Date.now(), { cache: "no-store" })
+        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function (box) { return keyP.then(function (k) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(box.iv) }, k, b64(box.ct)); }); })
+        .then(function (buf) { return URL.createObjectURL(new Blob([buf])); }); };
     var pull = function () {
       fetch("status.enc?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
         .then(function (box) { if (box.iv === tag) return null; return keyP.then(function (k) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(box.iv) }, k, b64(box.ct)); })

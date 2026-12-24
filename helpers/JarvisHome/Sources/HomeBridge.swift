@@ -6,6 +6,10 @@
 // (manufacturer, model, services per accessory) and homekit/bridge/heartbeat
 // (every minute; watched by helpers/homekit_watchdog.py).
 //
+// It takes one order, on homekit/command: {"do":"secure","id":…,"at":<unix time>,"skip":[names]}
+// locks every lock and closes every garage door opener. The answer goes to homekit/command/result.
+// There is no order to unlock or to open anything, so nobody on the MQTT broker can use this app for that.
+//
 // Kept deliberately light on HomeKit: only the characteristic types Jarvis uses
 // are subscribed, each value is read from the device once at startup, and after
 // that only change notifications are used. The periodic re-publish uses
@@ -61,6 +65,8 @@ final class HomeBridge: NSObject, ObservableObject, HMHomeManagerDelegate, HMHom
         self.mqtt = mqtt
         super.init()
         mqtt.onStatus = { [weak self] s in DispatchQueue.main.async { self?.status = s } }
+        mqtt.commandTopic = "homekit/command"
+        mqtt.onCommand = { [weak self] data in DispatchQueue.main.async { self?.command(data) } }
         manager.delegate = self
         let t = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             self?.publishHeartbeat()
@@ -135,6 +141,63 @@ final class HomeBridge: NSObject, ObservableObject, HMHomeManagerDelegate, HMHom
                     }
                 }
             }
+        }
+    }
+
+    // MARK: The one order: lock and close, never the reverse.
+
+    private var lastSecured = Date.distantPast
+
+    private func command(_ data: Data) {
+        guard data.count <= 4096,
+              let order = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              order["do"] as? String == "secure", let id = order["id"] as? String, id.count <= 64,
+              let at = (order["at"] as? NSNumber)?.doubleValue, abs(Date().timeIntervalSince1970 - at) <= 60,
+              Date().timeIntervalSince(lastSecured) > 5 else { return }
+        lastSecured = Date()
+        secure(id, skip: Set((order["skip"] as? [String] ?? []).map { $0.lowercased() }))
+    }
+
+    private func secure(_ id: String, skip: Set<String>) {
+        var done: [String] = [], failed: [String] = []
+        let group = DispatchGroup()
+        for home in manager.homes {
+            for accessory in home.accessories where !skip.contains(accessory.name.lowercased()) {
+                for service in accessory.services {
+                    guard let (target, value) = safeSide(of: service) else { continue }
+                    let name = accessory.name
+                    group.enter()
+                    target.writeValue(value) { error in
+                        DispatchQueue.main.async {
+                            if error == nil { done.append(name) } else { failed.append(name) }
+                            group.leave()
+                        }
+                    }
+                }
+            }
+        }
+        var answered = false
+        let answer = { [weak self] in
+            guard let self, !answered else { return }
+            answered = true
+            self.mqtt.publish("homekit/command/result", self.json(["id": id, "secured": done.sorted(), "failed": failed.sorted(),
+                                                                   "ts": self.iso.string(from: Date())]))
+        }
+        group.notify(queue: .main, execute: answer)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: answer)  // a lock that never answers doesn't hold up the rest
+    }
+
+    /// What to write to lock a lock or close a garage door; nil for everything else.
+    private func safeSide(of service: HMService) -> (HMCharacteristic, NSNumber)? {
+        switch service.serviceType {
+        case HMServiceTypeLockMechanism:
+            return service.characteristics.first { $0.characteristicType == HMCharacteristicTypeTargetLockMechanismState }
+                .map { ($0, NSNumber(value: HMCharacteristicValueLockMechanismState.secured.rawValue)) }
+        case HMServiceTypeGarageDoorOpener:
+            return service.characteristics.first { $0.characteristicType == HMCharacteristicTypeTargetDoorState }
+                .map { ($0, NSNumber(value: HMCharacteristicValueDoorState.closed.rawValue)) }
+        default:
+            return nil
         }
     }
 

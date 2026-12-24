@@ -339,6 +339,89 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
   <div class="cap"><b id="viewer-cam"></b><span id="viewer-when"></span><button type="button" class="arm" id="viewer-close">Close</button></div>
 </div>
 
+<!-- The hidden console: Control-Shift-click the π (or hold it for a second and a half on a touch screen). Local display only. -->
+<style>
+#pi { position: fixed; right: 10px; bottom: 6px; z-index: 5; font: 15px/1 Georgia, serif; color: var(--cyan-soft); opacity: .55; background: none; border: 0; padding: 6px; cursor: default; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+#pi:focus-visible { outline: 1px solid var(--cyan); opacity: 1; }
+.pi { position: fixed; inset: 0; z-index: 8; background: #010508; color: var(--text); display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 5fr) minmax(0, 6fr); gap: 0 28px; padding: 22px 30px 20px; font: 13px/1.5 var(--f-data); }
+.pi[hidden] { display: none; }
+.pi header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 18px; padding-bottom: 14px; }
+.pi header b { font: 600 24px/1 var(--f-hud); } .pi header span { color: var(--muted); } .pi header button { margin-left: auto; }
+.pi button { font: 500 14px/1 var(--f-hud); color: var(--text); background: rgba(110, 214, 255, .10); border: 1px solid var(--line-hot); padding: 9px 14px; cursor: pointer; }
+.pi button[aria-pressed=true] { background: var(--cyan); color: #02131d; }
+.pi section { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.pi h3 { margin: 0 0 8px; font: 600 16px/1.2 var(--f-hud); color: var(--cyan); display: flex; align-items: center; gap: 12px; } .pi h3 button { margin-left: auto; padding: 6px 10px; font-size: 13px; }
+.pi .roll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--cyan-soft) transparent; }
+.pi .roll p { margin: 0; overflow-wrap: anywhere; }
+.pi #pi-heard p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); } .pi #pi-heard i { font-style: normal; color: var(--cyan-soft); }
+.pi #pi-made p { display: grid; grid-template-columns: 74px 92px minmax(0, 1fr); gap: 0 10px; padding: 5px 0; border-bottom: 1px solid rgba(110, 214, 255, .09); }
+.pi #pi-made time { color: var(--muted); } .pi #pi-made .why { grid-column: 3; color: var(--amber); }
+.pi .say em { color: var(--green); } .pi .think em, .pi .do em { color: var(--cyan); } .pi .hold em { color: var(--amber); } .pi .hold span { color: var(--muted); }
+.pi em { font-style: normal; } .pi.few .hold, .pi.few .event { display: none; }
+.pi form { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding-top: 16px; }
+.pi input { font: 500 19px/1.3 var(--f-hud); color: var(--text); background: rgba(12, 34, 50, .6); border: 1px solid var(--line-hot); padding: 11px 14px; min-width: 0; } .pi input:focus { outline: 2px solid var(--cyan); }
+.pi input::placeholder { color: var(--muted); }
+#pi-answer { grid-column: 1 / -1; font: 500 21px/1.4 var(--f-hud); max-height: 34vh; overflow-y: auto; padding-top: 14px; } #pi-answer[hidden] { display: none; }
+#pi-answer ol { list-style: none; margin: 10px 0 0; padding: 0; font: 13px/1.6 var(--f-data); color: var(--muted); }
+@media (max-width: 800px) { .pi { grid-template: auto minmax(0, 2fr) minmax(0, 3fr) auto / minmax(0, 1fr); padding: 16px; gap: 12px; } .pi #pi-made p { grid-template-columns: 62px minmax(0, 1fr); } .pi #pi-made p > :nth-child(3), .pi #pi-made .why { grid-column: 1 / -1; } }
+</style>
+<button type="button" id="pi" hidden aria-label="Hidden console" title="">π</button>
+<div class="pi" id="pi-console" hidden role="dialog" aria-label="What I hear and what I make of it">
+  <header><b>What I hear, and what I make of it</b><span id="pi-count"></span><button type="button" id="pi-close">Close</button></header>
+  <section><h3>What I hear</h3><div class="roll" id="pi-heard" tabindex="0"></div></section>
+  <section><h3>What I make of it <button type="button" id="pi-few" aria-pressed="false">Only what I said and did</button></h3><div class="roll" id="pi-made" tabindex="0"></div></section>
+  <form id="pi-ask"><input id="pi-q" autocomplete="off" maxlength="400" aria-label="Your question" placeholder="What happened at two o'clock?"><button type="submit">Ask</button><div id="pi-answer" hidden aria-live="polite"></div></form>
+</div>
+<script>
+(function () {
+  "use strict";
+  if (window.JARVIS_SOURCE !== "ws") return;
+  var el = function (id) { return document.getElementById(id); }, box = el("pi-console"), ws = null, wanted = false, held = 0, asked = 0;
+  var NAMES = { event: "noticed", say: "said", hold: "kept back", think: "thought", do: "did" };
+  function clock(at) { return new Date(at * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit", hour12: false }); }
+  function row(tag, text, cls) { var e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; }
+  function add(list, p, most) {                                    // newest first, unless somebody is reading further down
+    var top = list.scrollTop; list.insertBefore(p, list.firstChild); if (top > 4) list.scrollTop = top + p.offsetHeight;
+    while (list.childNodes.length > most) list.removeChild(list.lastChild);
+  }
+  function line(x) {
+    var p = document.createElement("p");
+    if (x.k === "hear") { p.appendChild(row("i", x.a + " ")); p.appendChild(document.createTextNode(x.b)); p.title = x.b; add(el("pi-heard"), p, 160); return; }
+    p.className = x.k; p.appendChild(row("time", clock(x.at))); p.appendChild(row("em", NAMES[x.k] || x.k)); p.appendChild(row("span", x.b));
+    if (x.why) p.appendChild(row("div", x.why, "why"));
+    add(el("pi-made"), p, 400);
+  }
+  function open() {
+    if (wanted) return; wanted = true; box.hidden = false; el("pi-made").textContent = el("pi-heard").textContent = ""; link(); el("pi-q").focus();
+  }
+  function link() {
+    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/pi" + location.search);
+    ws.onmessage = function (m) {
+      var d = JSON.parse(m.data); if (d.heard != null) el("pi-count").textContent = d.heard.toLocaleString("en-US") + " messages since I started";
+      (d.lines || []).forEach(line); if (d.answer) answer(d.answer);
+    };
+    ws.onclose = function (e) { if (!wanted) return; el("pi-count").textContent = "No connection. This console needs HUD_TOKEN in .env, and the token in the address."; setTimeout(function () { if (wanted) { el("pi-made").textContent = ""; link(); } }, 5000); };
+  }
+  function answer(a) {
+    asked = 0; var out = el("pi-answer"); out.hidden = false; out.textContent = a.text;
+    if ((a.rows || []).length) { var ol = document.createElement("ol"); a.rows.forEach(function (r) { ol.appendChild(row("li", r.text)); }); out.appendChild(ol); }
+  }
+  function close() { wanted = false; box.hidden = true; if (ws) ws.close(); ws = null; el("pi-answer").hidden = true; el("pi").focus(); }
+  el("pi").hidden = false;
+  el("pi").addEventListener("click", function (e) { if (e.ctrlKey && e.shiftKey) open(); });
+  el("pi").addEventListener("contextmenu", function (e) { e.preventDefault(); if (e.ctrlKey && e.shiftKey) open(); });   // Control-click on a Mac
+  el("pi").addEventListener("touchstart", function () { held = setTimeout(open, 1500); }, { passive: true });
+  ["touchend", "touchcancel"].forEach(function (n) { el("pi").addEventListener(n, function () { clearTimeout(held); }); });
+  el("pi-close").addEventListener("click", close);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && wanted && !(window.Scene && Scene.showing())) close(); });
+  el("pi-few").addEventListener("click", function () { var on = box.classList.toggle("few"); this.setAttribute("aria-pressed", String(on)); });
+  el("pi-ask").addEventListener("submit", function (e) {
+    e.preventDefault(); var q = el("pi-q").value.trim(); if (!q || !ws || ws.readyState !== 1 || Date.now() - asked < 45000) return;
+    asked = Date.now(); el("pi-answer").hidden = false; el("pi-answer").textContent = "Let me look…"; ws.send(JSON.stringify({ ask: q }));
+  });
+})();
+</script>
+<!--SCENE-->
 <script>
 (function () {
   "use strict";
@@ -1004,6 +1087,8 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
       if (node.innerHTML !== html) node.innerHTML = html;
     });
     renderShots(s);
+    if (window.Scene) Scene.update(s.focus, { air: s.airspace, map: s.radar_map, shots: s.shots },
+      function (what, x) { return what === "map" ? getMap(x) : getShot(x); }, s.generated_at);
     fresh(); markOverflow();
   }
 

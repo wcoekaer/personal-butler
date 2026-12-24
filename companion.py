@@ -386,6 +386,8 @@ class Companion:
             if not isinstance(data, dict):
                 raise ValueError("Expected a command object")
             cid = request["phone"] + "." + str(uuid.UUID(data["id"]))
+            if data.get("action") == "lockdown":
+                raise ValueError("Lockdown is not available from phones")
             if not self.store.rows("SELECT 1 FROM commands WHERE id=?", (cid,)):
                 operations.enqueue(self.store, data["action"], data.get("data", {}), cid)
             return await state(request)

@@ -223,6 +223,21 @@ class Log(unittest.TestCase):
         self.rows(w, entry("DEVICE_UPS_BATTERY_POWER", NOW - 600, DEVICE="UPS"), entry("DEVICE_UPS_POWER_RESTORED", NOW - 300, DEVICE="UPS"))
         self.assertEqual(w.wrong_log(NOW), {})
 
+    def test_what_the_assistant_may_be_asked_about_is_kept(self):
+        import json
+        import tempfile
+        import time
+        from pathlib import Path
+        w, now = watch(), time.time()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "log.json"
+            self.rows(w, entry("NEW_WIFI_CLIENT_CONNECTED", now - 60, 1, CLIENT=mac(7), DEVICE="Porch"), entry("ADMIN_ACCESS", now - 60, 2, ADMIN="sam", IP="203.0.113.1"))
+            w.remember(path)
+            self.rows(w, entry("NETWORK_WAN_FAILED", now - 30, 3, WAN_NAME="Fiber"), entry("NEW_WIFI_CLIENT_CONNECTED", now - 91 * 86400, 4, CLIENT="old", DEVICE="Porch"))
+            w.remember(path)
+            self.assertEqual([r["text"] for r in json.loads(path.read_text()).values()], ["New device: no name, on Porch", "Fiber went down"])
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
     def test_an_intrusion_stays_on_the_list_for_hours_then_leaves(self):
         w = watch()
         w.admins = []

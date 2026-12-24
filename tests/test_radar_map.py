@@ -198,7 +198,7 @@ class OnTheDisplay(WithDirectory):
         m, _ = self.make()
         m.ensure()
         hud.LIVE["map"] = m
-        sent, page_hash = [], {"page": hashlib.sha1(hud.PAGE.read_bytes()).hexdigest()}
+        sent, page_hash = [], {"page": hashlib.sha1(hud.scenes.page(hud.PAGE).encode()).hexdigest()}
         with mock.patch.object(hud, "ssh_put", lambda rcfg, name, data: sent.append((name, data))), \
                 mock.patch.dict(os.environ, {"HUD_REMOTE_KEY": self.KEY}):
             hud.push_remote({"host": "www.example.com", "path": "/x"}, {"v": 1}, page_hash)
@@ -211,7 +211,7 @@ class OnTheDisplay(WithDirectory):
     def test_nothing_is_uploaded_before_there_is_a_picture(self):
         m, _ = self.make()
         hud.LIVE["map"] = m
-        sent, page_hash = [], {"page": hashlib.sha1(hud.PAGE.read_bytes()).hexdigest()}
+        sent, page_hash = [], {"page": hashlib.sha1(hud.scenes.page(hud.PAGE).encode()).hexdigest()}
         with mock.patch.object(hud, "ssh_put", lambda rcfg, name, data: sent.append(name)), \
                 mock.patch.dict(os.environ, {"HUD_REMOTE_KEY": self.KEY}):
             hud.push_remote({"host": "www.example.com", "path": "/x"}, {"v": 1}, page_hash)

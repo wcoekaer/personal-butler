@@ -1,5 +1,6 @@
-// Minimal MQTT 3.1.1 publisher (QoS 0, optional retain) over TCP using
+// Minimal MQTT 3.1.1 client (QoS 0, optional retain) over TCP using
 // Network.framework. Reconnects automatically and keeps the session alive.
+// Publishes, and listens to the one topic it is given.
 
 import Foundation
 import Network
@@ -14,7 +15,11 @@ final class MQTTClient {
     private var connection: NWConnection?
     private var connected = false
     private var pingTimer: DispatchSourceTimer?
+    private var incoming = Data()
     var onStatus: ((String) -> Void)?
+    /// Set before start(): the one topic to listen to, and what to do with a live (not retained) message.
+    var commandTopic: String?
+    var onCommand: ((Data) -> Void)?
 
     init(host: String, port: UInt16 = 1883, username: String?, password: String?, clientID: String) {
         self.host = host
@@ -28,6 +33,7 @@ final class MQTTClient {
 
     private func connect() {
         connected = false
+        incoming = Data()
         let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         connection = conn
         conn.stateUpdateHandler = { [weak self] state in
@@ -59,22 +65,77 @@ final class MQTTClient {
     }
 
     private func receive() {
-        connection?.receive(minimumIncompleteLength: 2, maximumLength: 4096) { [weak self] data, _, done, error in
+        connection?.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, done, error in
             guard let self else { return }
-            if let data, data.count >= 4, data[0] == 0x20 {  // CONNACK
-                if data[3] == 0 {
-                    self.connected = true
-                    self.onStatus?("MQTT connected to \(self.host)")
-                    self.startPing()
-                } else {
-                    self.onStatus?("MQTT refused (code \(data[3]))")
-                }
+            var intact = true
+            if let data {
+                self.incoming.append(data)
+                intact = self.takePackets()
             }
-            if done || error != nil {
+            if done || error != nil || !intact {
                 self.scheduleReconnect()
             } else {
                 self.receive()
             }
+        }
+    }
+
+    /// Handle every complete packet that has arrived. False when the stream makes no sense: start over.
+    private func takePackets() -> Bool {
+        while let (header, body, used) = MQTTClient.firstPacket(in: incoming) {
+            guard used > 0 else { return false }
+            incoming.removeFirst(used)
+            incoming = Data(incoming)  // indices start at 0 again
+            handle(header, body)
+        }
+        return incoming.count < 70_000
+    }
+
+    /// (type and flags, body, bytes used) of the first packet, nil when it is not complete yet,
+    /// and 0 bytes used when its length is not valid.
+    static func firstPacket(in data: Data) -> (UInt8, Data, Int)? {
+        let bytes = [UInt8](data.prefix(5))
+        var length = 0, shift = 0, at = 1
+        while true {
+            guard at <= 4 else { return (0, Data(), 0) }
+            guard at < bytes.count else { return nil }
+            length |= Int(bytes[at] & 0x7F) << shift
+            shift += 7
+            at += 1
+            if bytes[at - 1] & 0x80 == 0 { break }
+        }
+        guard length <= 65_536 else { return (0, Data(), 0) }
+        guard data.count >= at + length else { return nil }
+        let start = data.startIndex + at
+        return (bytes[0], Data(data[start..<(start + length)]), at + length)
+    }
+
+    private func handle(_ header: UInt8, _ body: Data) {
+        let bytes = [UInt8](body)
+        switch header >> 4 {
+        case 2:  // CONNACK
+            guard bytes.count >= 2 else { return }
+            if bytes[1] == 0 {
+                connected = true
+                onStatus?("MQTT connected to \(host)")
+                startPing()
+                if let commandTopic {
+                    // SUBSCRIBE, packet id 1, QoS 0
+                    connection?.send(content: packet(0x82, Data([0, 1]) + mqttString(commandTopic) + Data([0])), completion: .idempotent)
+                }
+            } else {
+                onStatus?("MQTT refused (code \(bytes[1]))")
+            }
+        case 3:  // PUBLISH: only live messages (never a retained one) on exactly our topic
+            guard header & 0x01 == 0, bytes.count >= 2 else { return }
+            let length = Int(bytes[0]) << 8 | Int(bytes[1])
+            var at = 2 + length
+            guard bytes.count >= at, String(decoding: bytes[2..<at], as: UTF8.self) == commandTopic else { return }
+            if header & 0x06 != 0 { at += 2 }  // packet id with QoS 1 or 2
+            guard bytes.count >= at else { return }
+            onCommand?(Data(bytes[at...]))
+        default:
+            break  // SUBACK, PINGRESP
         }
     }
 

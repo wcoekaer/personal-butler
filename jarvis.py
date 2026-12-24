@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import protection
 import argparse
+from contextlib import nullcontext
 import asyncio
 import datetime as dt
 import json
@@ -51,6 +52,10 @@ import operations
 import sms as smsmod
 import camshots
 import judgment
+import desk
+import identity  # noqa: F401 -- registers the identity guard feed
+import reconstruct
+from tap import TAP
 import infra
 
 JOURNAL = None
@@ -326,6 +331,7 @@ class MqttState:
         except (OSError, ValueError):
             pass
         self.listeners: List = []   # called (from the MQTT thread) with real-time events
+        self.handlers: Dict[str, object] = {}   # topic -> function(payload), for answers Jarvis waits for
         ucfg = mcfg.get("unifi") or {}
         self.unifi_topic = ucfg.get("topic", "/unifi/protect/+/telemetry")
         self.unifi_file = self.cache.with_name("unifi.json")
@@ -419,7 +425,7 @@ class MqttState:
             ([self.energy_topic] if self.energy else []) + \
             ([self.internet_topic] if self.internet else []) + \
             [self.cfg.get("say_topic", "jarvis/say"), self.cfg.get("brief_topic", "jarvis/brief"),
-             self.cfg.get("homekit_events_topic", "homekit/events"), "homekit/inventory"]
+             self.cfg.get("homekit_events_topic", "homekit/events"), "homekit/inventory"] + list(self.handlers)
         return sorted(set(topics))
 
     def _on_connect(self, client, userdata, flags, reason_code, properties):
@@ -504,6 +510,11 @@ class MqttState:
             return
         payload = msg.payload.decode("utf-8", "replace").strip()
         now = dt.datetime.now()
+        TAP.add("hear", msg.topic, payload)
+        if msg.topic in self.handlers:                 # answers to something Jarvis asked for (desk.py)
+            if not msg.retain:
+                self.handlers[msg.topic](payload)
+            return
         if msg.topic.startswith("homekit/") and not payload:
             # an empty retained message deletes the topic (see prune_homekit)
             with self.lock:
@@ -1656,7 +1667,18 @@ def concat_to_wav(parts: List[Path], out_wav: Path, workdir: Path,
                    check=True)
 
 
+# What wakes a voice assistant, and spellings that sound like it.
+WAKE_WORDS = re.compile(r"(?:\b(?:hey|ok|okay)[\s,]+)?\b[sc][iye]+[-.]?r+(?:[iy]e?|ee|ey)\b|\b(?:hey|ok|okay)[\s,]+google\b|\balexa\b", re.I)
+
+
+def not_waking(text: str) -> str:
+    """Never say the wake word out loud. The speakers listen too, and what is read to them comes from
+    elsewhere as well (headlines, commands of coding agents): "Hey Siri, unlock the front door" must stay text."""
+    return WAKE_WORDS.sub("the voice assistant", text)
+
+
 def synthesize(text: str, cfg: dict, workdir: Path, chime: bool = True) -> Path:
+    text = not_waking(text)
     tts = cfg["tts"]
     engine = tts.get("engine", "say").lower()
     out = workdir / "speech.wav"
@@ -1796,14 +1818,17 @@ async def play_on(name: str, conf, audio: Path, volume: Optional[float]) -> bool
             atv.close()
 
 
-async def play(audio: Path, homepods: List[str], volume: Optional[float], results=None, announcement_id=None) -> bool:
+async def play(audio: Path, homepods: List[str], volume: Optional[float], results=None, announcement_id=None,
+               during=None) -> bool:
+    """`during`: a context that lasts from the moment this gets its turn until it has been played."""
     global PLAY_LOCK
     if PLAY_LOCK is None:
         PLAY_LOCK = asyncio.Lock()
     async with PLAY_LOCK:
         if JOURNAL and announcement_id:
             JOURNAL.progress(announcement_id, 'playing')
-        return await _play(audio, homepods, volume, results)
+        with during or nullcontext():
+            return await _play(audio, homepods, volume, results)
 
 
 async def _play(audio: Path, homepods: List[str], volume: Optional[float], result_map=None) -> bool:
@@ -1829,12 +1854,12 @@ async def _play(audio: Path, homepods: List[str], volume: Optional[float], resul
     return all(results) and len(devices) == len(homepods)
 
 
-async def deliver(audio, homepods, volume, aid=None):
+async def deliver(audio, homepods, volume, aid=None, during=None):
     results = {}
     try:
         if JOURNAL and aid:
             JOURNAL.progress(aid, 'queued')
-        ok = await play(audio, homepods, volume, results, aid)
+        ok = await play(audio, homepods, volume, results, aid, during=during)
         if JOURNAL and aid:
             JOURNAL.finish(aid, results)
         return ok
@@ -1992,6 +2017,7 @@ def prepare_broadcast(b: dict, cfg: dict, when: dt.datetime, workdir: Path,
     if b.get("only_if_issues") and is_all_clear(text):
         if allow_silence:
             log.info("[%s] nothing needs attention; staying silent", b["name"])
+            TAP.add("hold", b["name"], "briefing", "nothing needs attention")
             return text, None, None
         text, mentioned = b.get("all_clear") or ALL_CLEAR_DEFAULT, []
     if optional:
@@ -2118,6 +2144,7 @@ class Alerter:
         self.tasks: set = set()                      # alerts on their way to the speakers
         self.audio_dir = Path(os.path.expanduser("~/Library/Caches/jarvis/alerts"))
         self.ready = False
+        self.desk: Optional["desk.Desk"] = None      # what can be asked of Jarvis, and the lockdown
         # alerts (never briefings) also go out by SMS when `sms:` is enabled
         self.sms = smsmod.SmsRelay(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), journal=JOURNAL)
         # what an alert most likely means, asked just before it is spoken (`judgment:`)
@@ -2144,29 +2171,34 @@ class Alerter:
                                   'close' if event['kind'] == 'condition_resolved' else 'open',
                                   event.get('observed_at', time.time()), event.get('topic', event['condition_key']),
                                   'measurement', event['text'], event['text'], event['_event_id'])
+        TAP.add("event", event["kind"], judgment.describe(event))
         if self.loop and self.queue is not None:
             self.loop.call_soon_threadsafe(self.queue.put_nowait, event)
 
     def matches(self, rule: dict, ev: dict, now: dt.datetime) -> bool:
+        return self.mismatch(rule, ev, now) is None
+
+    def mismatch(self, rule: dict, ev: dict, now: dt.datetime) -> Optional[str]:
+        """Why this rule is not about this event, in a few words, or None when it is."""
         if rule.get("kind") != ev["kind"]:
-            return False
+            return "another kind"
         if rule.get("types") and not set(rule["types"]) & set(ev.get("types", [])):
-            return False
+            return "only for " + ", ".join(rule["types"])
         cams = rule.get("cameras")
         if cams and ev.get("camera") not in cams and ev.get("camera_name") not in cams:
-            return False
+            return "not one of its cameras"
         if rule.get("ports") and ev.get("port") not in rule["ports"]:
-            return False
+            return "not one of its connections"
         if "threshold" in rule and ev.get("threshold") != rule["threshold"]:
-            return False
+            return "another threshold"
         if "max_miles" in rule and (ev.get("miles") is None or ev["miles"] > float(rule["max_miles"])):
-            return False
+            return "farther than %s miles" % rule["max_miles"]
         if rule.get("severities") and ev.get("severity") not in rule["severities"]:
-            return False
+            return "not severe enough"
         if rule.get("events") and ev.get("event") not in rule["events"]:
-            return False
+            return "not one of its events"
         if rule.get("exclude_events") and ev.get("event") in rule["exclude_events"]:
-            return False
+            return "left out on purpose"
         plurals = {"accessory": "accessories", "room": "rooms", "characteristic": "characteristics", "text": "texts"}
         for field in ("accessory", "room", "characteristic", "text"):
             wanted = rule.get(plurals[field]) or rule.get(field)
@@ -2180,15 +2212,15 @@ class Alerter:
                 else:
                     ok = any(w.lower() in have.lower() for w in wanted)
                 if not ok:
-                    return False
+                    return "only %s %s" % (field if field != "text" else "when", " or ".join(str(w) for w in wanted[:3]))
         hours = rule.get("hours")
         if hours:
             start, end = parse_hhmm(hours["from"]), parse_hhmm(hours["to"])
             t = now.time()
             inside = start <= t <= end if start <= end else (t >= start or t <= end)
             if not inside:
-                return False
-        return True
+                return "only from %s to %s" % (hours["from"], hours["to"])
+        return None
 
     def render(self, text: str, ev: dict) -> str:
         values = {"camera": ev.get("camera_name") or "one of the cameras",
@@ -2242,6 +2274,7 @@ class Alerter:
                                            ev.get('_event_id'), facts=self.event_facts(ev)) if JOURNAL else None
                 if QUIET and QUIET.active(now) and not ev.get("urgent"):
                     log.info("say suppressed (quiet mode): %r", ev["text"])
+                    TAP.add("hold", ev["kind"], ev["text"], "quiet mode")
                     if aid:
                         JOURNAL.progress(aid, 'suppressed', 'quiet mode')
                     self.sms.forward(ev['kind'], ev.get('rule', ev['kind']), ev['text'], quiet=True)
@@ -2249,6 +2282,7 @@ class Alerter:
                 self.sms.forward(ev['kind'], ev.get('rule', ev['kind']), ev['text'])
                 homepods = ev.get("homepods") or self.cfg.get("alert_homepods") or self.cfg.get("homepods")
                 log.info("say: %r -> %s", ev["text"], ", ".join(homepods))
+                TAP.add("say", ev["kind"], ev["text"])
                 asyncio.create_task(self._speak(ev["text"], homepods,
                                                 ev.get('volume') if ev.get('volume') is not None else self.cfg['playback'].get('volume'), aid))
                 continue
@@ -2256,8 +2290,22 @@ class Alerter:
                 asyncio.create_task(run_on_demand(self.cfg, ev.get("broadcast") or
                                                   self.cfg["broadcasts"][0]["name"], ev.get("homepods")))
                 continue
+            broken = self.desk.before(ev) if self.desk else None
+            if broken:                                  # a door that opens during a lockdown
+                key = "lockdown_breach:" + str(ev.get("accessory"))
+                last = self.last_fired.get(key)
+                if not last or now - last >= dt.timedelta(minutes=2):
+                    self.last_fired[key] = now
+                    self._announce({}, "lockdown breach", broken, broken["text"], dict(key=key, cooldown=120))
+                else:
+                    TAP.add("hold", "lockdown breach", broken["text"], "said less than two minutes ago")
+                continue
+            reasons = []
             for rule in self.rules:
-                if not self.matches(rule, ev, now):
+                why = self.mismatch(rule, ev, now)
+                if why:
+                    if rule.get("kind") == ev["kind"]:
+                        reasons.append("%s: %s" % (rule.get("name", rule["kind"]), why))
                     continue
                 name = rule.get("name", rule["kind"])
                 entity = str(ev.get('device') or ev.get('camera') or ev.get('accessory') or ev.get('port') or '')
@@ -2269,6 +2317,7 @@ class Alerter:
                     last = dt.datetime.fromtimestamp(saved) if saved else None
                 if last and now - last < cooldown:
                     log.info("alert %s suppressed (cooldown)", name)
+                    TAP.add("hold", name, judgment.describe(ev), "said %d minutes ago" % ((now - last).total_seconds() // 60))
                     break
                 text = self.render(random.choice(rule["messages"]), ev)
                 texted = rule.get("sms", True) is not False
@@ -2279,6 +2328,7 @@ class Alerter:
                     picture = SHOTS.request(ev, rule, look=judged and self.judge.may_look(ev))
                 if silent:
                     log.info("alert %s suppressed (quiet mode)", name)
+                    TAP.add("hold", name, text, "quiet mode")
                     if texted:   # only with sms.during_quiet; the relay keeps its own cooldown here
                         self.sms.forward("alert", name, text, quiet=True, key=cooldown_key,
                                          cooldown=cooldown.total_seconds())
@@ -2292,6 +2342,8 @@ class Alerter:
                 else:
                     self._announce(rule, name, ev, text, sms)
                 break  # first matching rule wins
+            else:
+                TAP.add("hold", ev["kind"], judgment.describe(ev), "; ".join(reasons[:4]) or "no rule asks for this")
 
     def _start(self, job) -> None:
         task = asyncio.create_task(job)
@@ -2301,6 +2353,7 @@ class Alerter:
     async def _think_first(self, rule: dict, name: str, ev: dict, plain: str, sms: Optional[dict],
                            picture: Optional[asyncio.Future]) -> None:
         text = await self.judge.line(rule, ev, plain, picture)
+        TAP.add("think", name, text if text != plain else "nothing to add")
         self._announce(rule, name, ev, text, sms, once=text != plain)
 
     def _announce(self, rule: dict, name: str, ev: dict, text: str, sms: Optional[dict], once: bool = False) -> None:
@@ -2310,6 +2363,7 @@ class Alerter:
         homepods = rule.get("homepods") or self.cfg.get("alert_homepods") or self.cfg.get("homepods")
         volume = rule.get("volume", self.cfg["playback"].get("volume"))
         log.info("alert %s: %r -> %s", name, text, ", ".join(homepods))
+        TAP.add("say", name, text)
         aid = JOURNAL.announcement('alert', name, text, homepods, ev.get('_event_id'),
                                    facts=self.event_facts(ev)) if JOURNAL else None
         self._start(self._speak(text, homepods, volume, aid, (name, ev), once))
@@ -2320,7 +2374,9 @@ class Alerter:
             with tempfile.TemporaryDirectory(prefix="jarvis-") as tmp:
                 audio = await (asyncio.to_thread(synthesize, text, self.cfg, Path(tmp), False) if once
                                else asyncio.to_thread(self.audio_for, text))
-                ok = await deliver(audio, homepods, volume, aid)
+                import hud
+                screens = hud.focus(sys.modules[__name__], self.cfg, legacy[1], text) if legacy else None
+                ok = await deliver(audio, homepods, volume, aid, screens)
             if ok and legacy:
                 record_alert(legacy[0], legacy[1], text)
         except Exception as exc:
@@ -2405,6 +2461,7 @@ class QuietMode:
 
 QUIET: Optional[QuietMode] = None
 SHOTS: Optional["camshots.CameraShots"] = None   # camera pictures of person alerts (hud.camera_shots)
+DESK: Optional["desk.Desk"] = None               # questions, lockdown, the coding agents (desk.py)
 INFRA: Optional["infra.Infrastructure"] = None   # daily patch check of the servers (infrastructure)
 ON_DEMAND_LOCK: Optional[asyncio.Lock] = None
 
@@ -2943,7 +3000,8 @@ async def start_homekit(cfg: dict) -> None:
     """Expose Jarvis to Apple Home as one accessory with several switches:
     momentary briefing switches ("Hey Siri, turn on <assistant> Update") that run a
     briefing immediately and switch themselves off, and a "<assistant> Quiet"
-    switch that holds quiet mode."""
+    switch that holds quiet mode. `type: lockdown` is a switch that stays on while the
+    house is locked down; `type: agents`, `approve` and `refuse` are momentary."""
     from pyhap.accessory import Accessory
     from pyhap.accessory_driver import AccessoryDriver
     from pyhap.const import CATEGORY_SWITCH
@@ -2971,6 +3029,11 @@ async def start_homekit(cfg: dict) -> None:
                                                setter_callback=self._quiet_setter(sw["name"]))
                     if QUIET:
                         QUIET.on_change = lambda on, c=char: loop.call_soon_threadsafe(c.set_value, on)
+                elif sw.get("type") == "lockdown":
+                    char = serv.configure_char("On", value=bool(DESK and DESK.gate.on),
+                                               setter_callback=self._lockdown_setter(sw["name"]))
+                    if DESK:
+                        DESK.gate.on_change.append(lambda on, c=char: loop.call_soon_threadsafe(c.set_value, on))
                 else:
                     char = serv.configure_char("On", value=False)
                     char.setter_callback = self._brief_setter(sw, char)
@@ -2980,9 +3043,20 @@ async def start_homekit(cfg: dict) -> None:
                 if not value:
                     return
                 log.info("HomeKit: %s turned on", sw["name"])
-                loop.call_soon_threadsafe(lambda: asyncio.ensure_future(
-                    run_on_demand(cfg, sw["broadcast"], sw.get("homepods"))))
+                if sw.get("type") in ("agents", "approve", "refuse"):
+                    if DESK:
+                        loop.call_soon_threadsafe(DESK.switch, sw["type"])
+                else:
+                    loop.call_soon_threadsafe(lambda: asyncio.ensure_future(
+                        run_on_demand(cfg, sw["broadcast"], sw.get("homepods"))))
                 loop.call_soon_threadsafe(loop.call_later, 2, lambda: char.set_value(False))
+            return setter
+
+        def _lockdown_setter(self, name):
+            def setter(value):
+                log.info("HomeKit: %s turned %s", name, "on" if value else "off")
+                if DESK:
+                    loop.call_soon_threadsafe(DESK.gate.set, bool(value))
             return setter
 
         def _quiet_setter(self, name):
@@ -3134,6 +3208,9 @@ async def scheduler(cfg: dict) -> None:
     if MQTT and (cfg.get("vehicles") or {}).get("enabled", True):
         VEHICLES = vehmod.VehicleMonitor(cfg, JOURNAL)
         log.info("vehicle checks: %s", ", ".join(VEHICLES.names.values()) or "none")
+    global DESK
+    DESK = alerter.desk = desk.Desk(sys.modules[__name__], cfg, alerter)
+    DESK.start(DESK.run())
     if (cfg.get("hud") or {}).get("enabled"):
         import hud
         global SHOTS
@@ -3227,6 +3304,10 @@ async def process_command(command, alerter):
         elif action in ('ack', 'snooze'):
             with JOURNAL.lock:
                 CONDITIONS.control(data['key'], action, float(data.get('minutes', 60)))
+        elif action == 'lockdown':
+            if not (DESK and DESK.gate.enabled):
+                raise ValueError('gatekeeper is not enabled in config.yaml')
+            DESK.gate.set(data['on'])
         elif action == 'replay':
             records = JOURNAL.announcements(aid=data['id'])
             if not records:
@@ -3337,6 +3418,11 @@ def main() -> int:
             p.add_argument('--minutes', type=float, default=60)
     q = sub.add_parser('quiet', help='change daemon quiet mode')
     q.add_argument('state', choices=['on', 'off'])
+    lk = sub.add_parser('lockdown', help='lock the house, or end the lockdown (gatekeeper: in config.yaml)')
+    lk.add_argument('state', choices=['on', 'off'])
+    aq = sub.add_parser('ask', help='ask what happened, or how things are: ask "What happened at 2 pm?"')
+    aq.add_argument('question')
+    aq.add_argument('--lines', action='store_true', help='also print the timeline the answer rests on')
     t = sub.add_parser("test", help="run a broadcast now")
     t.add_argument("broadcast")
     t.add_argument("--no-play", action="store_true", help="generate audio but do not play it")
@@ -3403,7 +3489,7 @@ def main() -> int:
         return 0
     if args.cmd == 'run':
         JOURNAL.recover()
-    if args.cmd in ('status', 'doctor', 'history', 'forecast', 'dashboard', 'replay', 'ack', 'snooze', 'quiet'):
+    if args.cmd in ('status', 'doctor', 'history', 'forecast', 'dashboard', 'replay', 'ack', 'snooze', 'quiet', 'lockdown'):
         return operations_cmd(args, cfg)
 
     global MQTT
@@ -3452,6 +3538,14 @@ def main() -> int:
                 updater.mail()
     elif args.cmd == "sms":
         return asyncio.run(smsmod.send_test(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), args.text, args.to))
+    elif args.cmd == "ask":
+        llm = dict(cfg["llm"], web_search=False)
+        d = reconstruct.answer(args.question, JOURNAL, dt.datetime.now(), lambda p: ask_json(p, llm, None, timeout=60),
+                               (llm.get("_persona") or DEFAULT_PERSONA).replace("{assistant}", cfg["assistant_name"]),
+                               cfg.get("listener_name") or "Somebody")
+        print(d["text"])
+        if args.lines:
+            print("\n".join("  " + reconstruct.line(r) for r in d["rows"]) or "  (nothing)")
     elif args.cmd == "say":
         homepods = args.homepod or cfg.get("homepods") or []
         with tempfile.TemporaryDirectory(prefix="jarvis-") as tmp:
@@ -3472,7 +3566,7 @@ def operations_cmd(args, cfg):
         finally:
             server.server_close()
         return 0
-    if args.cmd in ('replay', 'ack', 'snooze', 'quiet'):
+    if args.cmd in ('replay', 'ack', 'snooze', 'quiet', 'lockdown'):
         try:
             if args.cmd == 'replay':
                 aid = args.id
@@ -3482,7 +3576,7 @@ def operations_cmd(args, cfg):
                         raise ValueError('no saved briefing to replay')
                     aid = rows[0]['id']
                 data = {'id': aid}
-            elif args.cmd == 'quiet':
+            elif args.cmd in ('quiet', 'lockdown'):
                 data = {'on': args.state == 'on'}
             else:
                 data = {'key': args.key, 'minutes': getattr(args, 'minutes', 60)}

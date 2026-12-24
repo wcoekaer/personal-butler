@@ -50,9 +50,9 @@ def enqueue(store, action, data, command_id=None):
             raise ValueError('unknown condition')
         if action == 'snooze' and not 0 < float(data.get('minutes', 60)) <= 10080:
             raise ValueError('snooze must be between 0 and 10080 minutes')
-    elif action == 'quiet':
+    elif action in ('quiet', 'lockdown'):
         if not isinstance(data.get('on'), bool):
-            raise ValueError('quiet requires an on boolean')
+            raise ValueError('%s requires an on boolean' % action)
     else:
         raise ValueError('unknown action')
     return store.command(action, data, command_id)

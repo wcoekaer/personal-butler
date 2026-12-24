@@ -20,6 +20,7 @@ from collections import Counter, deque
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+import scenes
 from . import unifi
 from .alerts import AlertBook, condition
 from .home import Services
@@ -73,6 +74,13 @@ SHORT = {"ADMIN_ACCESS": "{ADMIN} opened UniFi Network from {IP}", "ISP_HIGH_LAT
          "NETWORK_WAN_RESTORED": "{WAN_NAME} is back", "NETWORK_WAN_FAILED_TEMPORARY": "{WAN_NAME} dropped briefly",
          "NEW_WIRED_CLIENT_CONNECTED": "New device: {CLIENT}, on {DEVICE}", "NEW_WIFI_CLIENT_CONNECTED": "New device: {CLIENT}, on {DEVICE}",
          "DEVICE_POWER_CYCLED": "{CLIENT} was power cycled by {DEVICE_POWER}", "MADE_CHANGES": "{ADMIN} changed settings: {OBJECT}"}
+
+
+# kept for "what happened at two o'clock?": not the everyday sign-ins and updates
+NOTABLE = {"NEW_WIRED_CLIENT_CONNECTED", "NEW_WIFI_CLIENT_CONNECTED", "NETWORK_WAN_FAILED", "NETWORK_WAN_FAILED_TEMPORARY", "NETWORK_WAN_RESTORED",
+           "THREAT_DETECTED", "THREAT_BLOCKED", "HONEYPOT_HIT_DETECTED", "DEVICE_UNREACHABLE", "MULTIPLE_DEVICES_UNREACHABLE", "DEVICE_RECONNECTED",
+           "MADE_CHANGES", "VPN_CLIENT_CONNECTED", "TELEPORT_CLIENT_CONNECTED", "WAN_PUBLIC_IP_CHANGED", "DEVICE_UPS_BATTERY_POWER", "DEVICE_UPS_POWER_RESTORED"}
+KEEP_LOG = 90 * DAY
 
 
 def event_text(x: dict) -> str:
@@ -154,7 +162,7 @@ class Remote:
     async def push(self, status: dict) -> None:
         from hud import encrypt_bytes           # same format and key as the house display; gzip: a fifth of the size
 
-        html = self.source.read_bytes()
+        html = scenes.page(self.source).encode()
         digest = hashlib.sha1(html).hexdigest()
         if digest != self.page:
             await self.put("index.html", html)
@@ -301,6 +309,7 @@ class Watch:
         self.log_rows.update({r["id"]: r for r in rows if r.get("id") and not self.own(r)})
         cutoff = (time.time() - 7 * DAY) * 1000
         self.log_rows = {k: r for k, r in self.log_rows.items() if (r.get("timestamp") or 0) >= cutoff}
+        self.remember()
         if self.admins is None:
             known = CACHE / "netwatch-admins.json"
             try:
@@ -309,6 +318,23 @@ class Watch:
                 self.admins = sorted({self.admin(r) for r in self.log_rows.values() if r.get("event") == "ADMIN_ACCESS"})
                 known.parent.mkdir(parents=True, exist_ok=True)
                 known.write_text(json.dumps(self.admins))
+
+    def remember(self, path: Optional[Path] = None) -> None:
+        """What happened on this network, kept for the assistant (reconstruct.py): new devices, failures, threats."""
+        path = path or CACHE / "netwatch-log.json"
+        rows = {str(k): {"at": round((r.get("timestamp") or 0) / 1000), "text": event_text(r)} for k, r in self.log_rows.items()
+                if r.get("event") in NOTABLE}
+        try:
+            old = json.loads(path.read_text())
+        except (OSError, ValueError):
+            old = {}
+        both = {k: r for k, r in dict(old, **rows).items() if r["at"] >= time.time() - KEEP_LOG}
+        if both != old:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(both))
+            os.chmod(tmp, 0o600)
+            tmp.replace(path)
 
     @staticmethod
     def admin(row: dict) -> str:
@@ -599,7 +625,8 @@ class Watch:
                              threats=sum(1 for r in self.log_rows.values() if r.get("event") in ("THREAT_DETECTED", "THREAT_BLOCKED")),
                              traps=sum(1 for r in self.log_rows.values() if r.get("event") == "HONEYPOT_HIT_DETECTED")),
              "alerts": self.book.view(now), "events": feed(list(self.log_rows.values())), "updates": self.updates(),
-             "sources": {"total": len(self.sources), "lost": lost}, "house": self.house()}
+             "sources": {"total": len(self.sources), "lost": lost}, "house": self.house(),
+             "scene": scenes.current(self.cfg, (self.net.get("remote") or {}).get("path"), now=now)}
         return s
 
     def house(self) -> dict:
@@ -673,7 +700,7 @@ def make_app(watch: Any, token: str, page: Path = PAGE):
     async def index(request):
         if not allowed(request):
             return web.Response(status=401, text="Add ?token=... to the address (HUD_TOKEN in .env).")
-        html = page.read_text().replace("<!--SOURCE-->", '<script>window.NETWATCH_SOURCE = "ws";</script>')
+        html = scenes.page(page).replace("<!--SOURCE-->", '<script>window.NETWATCH_SOURCE = "ws";</script>')
         resp = web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
         if token and request.query.get("token") == token:
             resp.set_cookie("jarvis_hud", token, max_age=365 * DAY, httponly=True, samesite="Strict")
@@ -699,8 +726,13 @@ def make_app(watch: Any, token: str, page: Path = PAGE):
             watch.local_clients.discard(ws)
         return ws
 
+    async def scene_file(request):
+        path = scenes.file_for(request.match_info["name"]) if allowed(request) else None
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=600"}) if path else web.Response(status=404)
+
     app = web.Application()
     app.router.add_get("/", index)
+    app.router.add_get("/scene/{name}", scene_file)
     app.router.add_get("/status.json", status_json)
     app.router.add_get("/ws", ws_handler)
     return app
@@ -708,13 +740,13 @@ def make_app(watch: Any, token: str, page: Path = PAGE):
 
 async def publish_local(watch: Watch) -> None:
     """Judge every 2 seconds, and hand each viewer on this network a new snapshot."""
-    seen = PAGE.stat().st_mtime
+    seen = scenes.changed_at(PAGE)
     saved = time.monotonic()
     while True:
         try:
             watch.judge()
-            changed = PAGE.stat().st_mtime != seen
-            seen = PAGE.stat().st_mtime
+            changed = scenes.changed_at(PAGE) != seen
+            seen = scenes.changed_at(PAGE)
             if watch.local_clients:
                 text = json.dumps({"type": "reload"} if changed else watch.status(), default=str)
                 for ws in list(watch.local_clients):
@@ -727,7 +759,7 @@ async def publish_local(watch: Watch) -> None:
                 watch.save_history()
         except Exception as e:
             log.warning("update failed: %r", e)
-        await asyncio.sleep(2)
+        await scenes.pause(2)
 
 
 async def publish_remote(watch: Watch) -> None:
@@ -745,8 +777,8 @@ async def publish_remote(watch: Watch) -> None:
             if failures in (1, 5) or failures % 200 == 0:
                 log.warning("remote page: %s", e)
         busy = time.time() - remote.read_at < 60
-        await asyncio.sleep(min(120, 10 * failures) if failures else float(watch.net.get("watched_seconds", 5) if busy
-                                                                           else watch.net.get("idle_seconds", 30)))
+        await scenes.pause(min(120, 10 * failures) if failures else float(watch.net.get("watched_seconds", 5) if busy
+                                                                          else watch.net.get("idle_seconds", 30)))
 
 
 async def run(cfg: dict) -> None:

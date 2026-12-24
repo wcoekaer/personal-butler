@@ -176,13 +176,14 @@ class Desk:
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         return self.j.JOURNAL.rows("SELECT COUNT(*) AS n FROM events WHERE kind='package_today' AND at>=?", (midnight,))[0]["n"]
 
-    def look_ahead(self) -> dict:
+    async def look_ahead(self) -> dict:
+        """The facts are gathered here, on the event loop; only the thinking happens in a thread."""
         now, j = dt.datetime.now(), self.j
         facts = foresight.facts_from(self.snapshot(), self.context(), now, self.packages(now))
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         said = [str(r["text"])[:600] for r in j.JOURNAL.rows(
             "SELECT text FROM announcements WHERE at>=? AND status IN ('delivered','partial') ORDER BY at DESC LIMIT 12", (midnight,))]
-        return self.foresight.look(facts, said, quiet=bool(j.QUIET and j.QUIET.active(now)))
+        return await asyncio.to_thread(self.foresight.look, facts, said, bool(j.QUIET and j.QUIET.active(now)))
 
     async def run(self) -> None:
         """Look ahead every five minutes; the look itself decides whether there is anything to think about."""
@@ -195,7 +196,7 @@ class Desk:
         while self.foresight.enabled:
             await asyncio.sleep(300)
             try:
-                d = await asyncio.to_thread(self.look_ahead)
+                d = await self.look_ahead()
                 if d.get("sent"):
                     log.info("foresight: one text sent")
                     TAP.add("say", "text message", d["sent"])

@@ -59,6 +59,17 @@ class Base(unittest.TestCase):
 
 
 class Focus(Base):
+    def test_a_scene_that_goes_on_keeps_its_place(self):
+        async def run():
+            seen = []
+            for title in ("Locking down", "Locked down"):
+                self.now += 5
+                seen.append(hud.take_over(jarvis, self.cfg, {"kind": "lockdown", "title": title, "scene_id": "a"}, "x", 60))
+            return seen
+        first, second = asyncio.run(run())
+        self.assertEqual((first["id"], first["since"]), (second["id"], second["since"]))
+        self.assertEqual((second["title"], second["until"]), ("Locked down", self.now + 60))
+
     def test_the_radar_is_up_while_the_alert_is_spoken(self):
         during = self.speak()
         self.assertEqual((during["panel"], during["text"]), ("airspace", TEXT))

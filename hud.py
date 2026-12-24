@@ -716,6 +716,11 @@ def take_over(j, cfg: dict, ev: dict, text: str, seconds: float = scenes.LONGEST
     if scene:
         now = clock()
         scene.update(id="%x" % int(now * 1000), since=now, until=now + seconds)
+        last = current_focus()
+        if ev.get("scene_id"):                   # a scene that goes on: the same one with new words, not another entrance
+            scene["id"] = ev["scene_id"]
+            if last and last["id"] == scene["id"]:
+                scene["since"] = last["since"]
         LIVE["focus"] = scene
         _show_now(j, cfg)
     return scene

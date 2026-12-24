@@ -42,6 +42,14 @@ class Gatekeeper:
         self.task: Optional[asyncio.Task] = None
         self.result: Optional[dict] = None
         self.order: Optional[str] = None
+        self.last_scene: Optional[tuple] = None
+
+    def picture(self, ev: dict, text: str, seconds: float) -> None:
+        """The scene of this lockdown, on the screens; only when something in it changed."""
+        ev = dict(ev, scene_id="lockdown-" + str(self.order))
+        if (ev, text) != self.last_scene:
+            self.last_scene = (ev, text)
+            self.show(ev, text, seconds)
 
     # --- state (kept across restarts) -----------------------------------------------------------------------
     @property
@@ -61,6 +69,8 @@ class Gatekeeper:
     def set(self, on: bool) -> None:
         """From the event loop."""
         if not self.enabled:
+            for listener in self.on_change:              # the switch goes back by itself
+                listener(False)
             return
         if on and not self.on and not self.busy():
             self.task = asyncio.ensure_future(self._down())
@@ -75,22 +85,22 @@ class Gatekeeper:
         return self.task is not None and not self.task.done()
 
     async def _down(self) -> None:
+        self.result, self.order = None, uuid.uuid4().hex
         try:
             if self.countdown:
                 text = "Locking down in %d seconds. Turn Lockdown off to stop it." % self.countdown
-                self.show({"kind": "lockdown", "title": "Locking down", "at_zero": self.clock() + self.countdown}, text, self.countdown + 20)
+                self.picture({"kind": "lockdown", "title": "Locking down", "at_zero": self.clock() + self.countdown}, text, self.countdown + 20)
                 self.speaking = asyncio.ensure_future(self.say(text))
                 await asyncio.sleep(self.countdown)
             self._keep(True)
-            self.result, self.order = None, uuid.uuid4().hex
             sent = self.publish(ORDER, json.dumps({"do": "secure", "id": self.order, "at": self.clock(), "skip": self.skip}))
             shut = await self.door(True) if self.door else None
             until = self.clock() + self.wait
             while self.clock() < until and not self.settled():
-                self.show(self.scene(shut), "", self.wait + 20)
+                self.picture(self.scene(shut), "", self.wait + 20)
                 await asyncio.sleep(1)
             text = self.report(sent, shut)
-            self.show(self.scene(shut, done=True), text, 60)
+            self.picture(self.scene(shut, done=True), text, 60)
             await self.say(text, True)
         except asyncio.CancelledError:
             raise

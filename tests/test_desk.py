@@ -98,7 +98,7 @@ class LookingAhead(Base):
                 self.assertEqual(len(the.context().get("events") or []), n)
             self.journal.event({"kind": "package_today", "text": "a box"})
             self.assertEqual(the.packages(dt.datetime.now()), 1)
-            self.assertEqual(the.look_ahead(), {"why": "switched off"})
+            self.assertEqual(await the.look_ahead(), {"why": "switched off"})
         asyncio.run(run())
 
 

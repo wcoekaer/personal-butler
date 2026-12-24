@@ -91,10 +91,20 @@ class Lockdown(unittest.IsolatedAsyncioTestCase):
         await gate.task
         self.assertIsNone(gate.result)
 
+    async def test_the_scene_goes_on_instead_of_starting_again(self):
+        self.bridge = False
+        gate = self.make(check_seconds=2.2)
+        gate.set(True)
+        await gate.task
+        self.assertEqual([s["title"] for s in self.scenes], ["Locking down", "Locking", "Not everything is locked"])
+        self.assertEqual(len({s["scene_id"] for s in self.scenes}), 1)
+
     async def test_off_unless_enabled_and_once_at_a_time(self):
-        gate = self.make(enabled=False)
+        gate, states = self.make(enabled=False), []
+        gate.on_change.append(states.append)
         gate.set(True)
         self.assertIsNone(gate.task)
+        self.assertEqual(states, [False])
         gate = self.make()
         gate.set(True)
         first = gate.task

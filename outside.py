@@ -583,6 +583,7 @@ class MailWatch(OptIn):
         if "mail_watch" not in snap:
             raise RuntimeError("context snapshot has no mail_watch (Mail closed, or helper not updated)")
         seen = self.state.setdefault("seen", {})
+        gone = self.terminated(snap.get("mail_watch") or [])
         late = 60 * float(self.cfg.get("announce_within_minutes", 60))
         new = []
         for msg in snap.get("mail_watch") or []:
@@ -598,6 +599,10 @@ class MailWatch(OptIn):
             ev = self.event_for(rule, msg)
             if ev is None:                       # not an alert (an OCI subscription confirmation): not listed
                 seen[mid] = {"at": time.time(), "source": None}
+                continue
+            if ev.get("machine_id") in gone:     # it was terminated: of course it stopped reporting, and it isn't back
+                seen[mid] = {"at": time.time(), "source": None}
+                self.track({"cleared": ev.get("cleared")})
                 continue
             new.append((mid, msg, rule, ev))
         # an alarm that fired and cleared within this batch (Mail paused, Jarvis restarted): briefing only
@@ -632,11 +637,28 @@ class MailWatch(OptIn):
             return None
         return (time.time() if now is None else now) - received.timestamp()
 
+    def terminated(self, msgs: List[dict]) -> Dict[str, float]:
+        """Oracle Cloud machines that were terminated ({OCID: when Jarvis learned it}). Looks at every
+        message, also ones already read, so it doesn't matter which of the emails came first."""
+        gone = self.state.setdefault("oci_terminated", {})
+        for msg in msgs:
+            if (self.match(msg) or {}).get("format") == "oci":
+                ocid = oci_alerts.terminated(str(msg.get("excerpt", "")))
+                if ocid:
+                    gone.setdefault(ocid, time.time())
+        cut = time.time() - 10 * 86400
+        gone = self.state["oci_terminated"] = {k: at for k, at in gone.items() if at >= cut}
+        firing = self.state.get("oci_firing", {})
+        for key in [k for k, a in firing.items() if a.get("machine_id") in gone]:
+            del firing[key]                      # an alarm that was already showing ends with the machine
+        return gone
+
     def track(self, ev: dict) -> None:
         """Oracle Cloud alarms that are firing, until their all-clear arrives (HUD and briefings)."""
         firing = self.state.setdefault("oci_firing", {})
         if ev.get("firing"):
             firing[ev["firing"]] = {"subject": ev["subject"], "where": ev.get("where", ""), "at": time.time(),
+                                    "machine_id": ev.get("machine_id", ""),
                                     "level": "crit" if ev["kind"].endswith("_urgent") else "warn"}
         if ev.get("cleared"):
             firing.pop(ev["cleared"], None)

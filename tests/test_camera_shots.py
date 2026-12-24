@@ -47,15 +47,17 @@ class Rig:
 
     def __init__(self, directory, answer=jpeg(3840, 2160), remote=True, tracker=None, **settings):
         self.clock, self.asked, self.uploads, self.refreshed, self.answer = Clock(), [], [], 0, answer
-        self.fail_uploads = False
+        self.fail_uploads, self.early = False, None
         shots = dict({"enabled": True}, **settings)
         cfg = {"mqtt": {"unifi": {"camera_macs": MACS}}, "hud": {"camera_shots": shots}}
         self.shots = camshots.CameraShots(cfg, fetch=self.fetch, shrink=self.shrink, clock=self.clock,
                                           directory=directory, remote=self.put if remote else None,
                                           changed=self.changed, tracker=lambda: tracker)
 
-    def fetch(self, topic):
+    def fetch(self, topic, early=None):
         self.asked.append(topic)
+        if early and self.early is not None:
+            early(self.early)
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -129,6 +131,24 @@ class Request(unittest.TestCase):
         self.assertFalse(r.done(105.9))      # our own frame may still be on its way
         self.assertTrue(r.done(106.0))
 
+    def test_offers_the_best_picture_so_far_once_the_early_wait_is_over(self):
+        r = camshots.SnapshotRequest(wait_s=6, timeout_s=12, early_s=2)
+        r.asked(100.0)
+        self.assertIsNone(r.early(now=102.5))                             # nothing arrived yet
+        r.message(data_url(jpeg(640, 360, b"a")), now=102.6)
+        r.message(data_url(jpeg(1280, 720, b"b")), now=102.7)
+        self.assertEqual(r.early(now=102.8), jpeg(1280, 720, b"b"))
+        self.assertIsNone(r.early(now=103.0))                             # offered once
+        self.assertFalse(r.done(now=103.0))                               # the display still waits for the best one
+
+    def test_no_early_picture_before_its_time_unless_it_is_at_camera_resolution(self):
+        r = camshots.SnapshotRequest(wait_s=6, timeout_s=12, early_s=2)
+        r.asked(100.0)
+        r.message(data_url(jpeg(1280, 720)), now=100.9)                   # may be the cached HomeKit one
+        self.assertIsNone(r.early(now=101.0))
+        r.message(data_url(jpeg(1920, 1080)), now=101.1)                  # the answer to our own request
+        self.assertEqual(r.early(now=101.2), jpeg(1920, 1080))
+
     def test_keeps_listening_past_the_wait_while_nothing_arrived(self):
         r = camshots.SnapshotRequest(wait_s=6, timeout_s=12)
         r.asked(100.0)
@@ -195,6 +215,33 @@ class TakingAPicture(WithDirectory):
         self.assertEqual(shot["until"], rig.clock.t + 30 * 60)
         self.assertEqual(shot["time"], dt.datetime.fromtimestamp(rig.clock.t).strftime("%-I:%M %p"))
         self.assertEqual(rig.shots.path(shot["id"] + ".jpg").read_bytes()[:6], b"small:")
+
+    def look(self, rig, ev=DRIVEWAY):
+        async def run():
+            picture = await asyncio.wait_for(rig.shots.request(ev, look=True), 2)
+            uploaded = list(rig.uploads)
+            await asyncio.gather(*rig.shots.tasks)
+            return picture, uploaded
+        return asyncio.run(run())
+
+    def test_a_picture_to_look_at_comes_early_and_small(self):
+        rig = Rig(self.dir)
+        rig.early = jpeg(1280, 720, b"early")
+        picture, uploaded = self.look(rig)
+        self.assertEqual(picture, b"small:" + jpeg(1280, 720, b"early")[-6:])
+        self.assertEqual(uploaded, [])                                    # not after the web host got it
+        self.assertEqual(rig.names(), ["Driveway"])                       # the display gets its own as before
+        self.assertEqual(sorted(p.suffix for p in self.dir.iterdir()), [".jpg", ".json"])
+
+    def test_without_an_early_one_the_final_picture_is_looked_at(self):
+        picture, _ = self.look(Rig(self.dir))
+        self.assertEqual(picture, b"small:" + jpeg(3840, 2160)[-6:])
+
+    def test_no_picture_to_look_at_is_known_at_once(self):
+        unknown = dict(DRIVEWAY, camera="0000000000000000000000ff", camera_name="Shed")
+        self.assertIsNone(self.look(Rig(self.dir), unknown)[0])
+        with self.assertLogs("jarvis.camshots", "WARNING"):
+            self.assertIsNone(self.look(Rig(self.dir, answer=RuntimeError("broker down")))[0])
 
     def test_a_camera_that_does_not_answer_leaves_no_picture(self):
         for answer in (None, RuntimeError("broker unreachable"), b"not a picture"):

@@ -555,9 +555,20 @@ class Infrastructure:
                 if self.due(dt.datetime.now()):
                     await asyncio.to_thread(self.check_all)
                     await asyncio.to_thread(self.mail)
+                    if (self.cfg.get("update") or {}).get("enabled"):
+                        await self.update_after_check()
             except Exception:
                 log.exception("server check failed; trying again in %d minutes", RETRY_S // 60)
             await asyncio.sleep(every)
+
+    async def update_after_check(self) -> None:
+        """infrastructure.update: once the check is mailed, update the hosts and mail what was done.
+        Never retried the same day: a second run could start on a host still finishing the first."""
+        import infra_update
+        try:
+            await asyncio.to_thread(infra_update.Updater(self).run_and_mail)
+        except Exception:
+            log.exception("server update failed")
 
     # --- what it found -----------------------------------------------------------------
     def judged(self) -> List[Tuple[dict, str, str, List[str]]]:

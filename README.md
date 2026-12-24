@@ -120,7 +120,8 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | Section | What it controls |
 |---|---|
 | `assistant_name` | what the assistant is called (default **Hearth**): its spoken persona, `{assistant_name}` in prompts, the HUD wordmark, the Siri switch default, the email subject |
-| `homepods`, `location`, `listener_name`, `name_probability` | where it plays, where you are, how often it uses your name |
+| `homepods`, `location`, `listener_name`, `name_probability` | where it plays, where you are, how often it uses your name. An empty list (`homepods: []`, per broadcast too, or `alert_homepods: []`) pauses playback: briefings are still written, archived and emailed, alerts still texted, but nothing is streamed |
+| `persona` | who is speaking: the character and manner of every briefing, in your own words (`{assistant}` and `{listener}` are filled in). Leave it out for the British butler. The alert lines, `acknowledgements` and `failure_message` are fixed texts: reword them to match |
 | `llm`, `tts`, `playback` | model, effort, web search; voice (`echo`, British butler instructions, speed 1.1); volume and prep time |
 | `prompt`, `segments`, `default_segment` | the briefing prompt and time-of-day extras (07:00 day ahead and overnight recap, 13:05 market close, late-afternoon traffic, 21:00 energy and wind-down) |
 | `broadcasts` | schedules: `every_minutes`+`start`/`end` or `times`; `days`; per-broadcast `homepods`/`prompt`; `on_demand: true` for Siri-only; `only_if_issues: true` stays silent unless the script reports something (the model answers ALL CLEAR; a manual run speaks `all_clear` instead), used by the 22:00 check; `only_if_valuable: true` drafts the update, then plays it only if a short model call finds something important the house has not heard yet (criteria in `valuable_when`, or the built-in list: hazards, plan-changing weather, an appointment soon, a closure on the usual routes, events at the house, major news), except at the `speak_always` times and after `max_silence_hours` without a briefing; skipped drafts are logged and kept in the journal as `skipped`; a slot followed within `yield_minutes` (30) by a broadcast that always plays is not drafted at all. The hourly briefing uses it (07:00 and 21:00 always, 8-hour safety net; its 13:00 yields to the weekday `market` report at 13:05, whose 12:50-13:14 segment asks for closing figures), and the 22:00 check uses it so standing faults already reported are not repeated every night |
@@ -134,7 +135,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `vehicles` | Tesla checks: software update ready, tire pressure below recommended |
 | `homekit` | the Siri accessory: switches, setup code, acknowledgements, quiet mode |
 | `email_reports` | email a briefing's audio (`to`, `broadcasts`, `format`) after it plays |
-| `infrastructure` | daily patch check of your servers over SSH, mailed each morning and shown on the HUD (section 5) |
+| `infrastructure` | daily patch check of your servers over SSH, mailed each morning and shown on the HUD; with `update.enabled`, then cleans up and updates them (packages and Ksplice, never a reboot) and mails what was done (section 5) |
 | `sms` | text alerts by SMS through ClickSend (`to`, filters, cost guards; section 6) |
 | `overnight` | the window (`from`/`to`) the 07:00 overnight recap covers |
 | `hud` | wall display: port, refresh, remote publishing, `music`, `camera_shots` (a picture of each person alert), `radar_map` (satellite picture under the radar) |
@@ -254,6 +255,47 @@ there; such a host shows `?` until it has room again. Instances without a public
 and hosts that never answered, are listed in the mail under "Not checked" and left off the display.
 Run it by hand with `./jarvis hosts` (add `--email` to mail the report).
 
+### Servers: morning update
+
+With `infrastructure.update.enabled`, Jarvis goes on once the check has been mailed (`infra_update.py`)
+and, for every host the check reached:
+
+1. **Cleans up** only what is safe to remove: the systemd journal is trimmed to `journal_max` (300M);
+   date-stamped rotated logs under `/var/log` of `log_days` (14) or older are removed and newer ones of 1 MB
+   or more compressed; compressed logs older than 30 days are removed; `/tmp` and `/var/tmp` get the
+   system's own age rules (`systemd-tmpfiles --clean`); the package cache is cleaned (on a host with nothing
+   to install only the downloaded packages, so its repository data stays for the next check). A log that a process
+   still has open is kept, `/var/log/audit` is never touched, nor any home, application or Ksplice directory.
+2. **Updates** the host when the check found something waiting (or could not tell), as a detached systemd
+   job on the host, so an SSH connection that drops while OpenSSH itself is replaced does not stop it:
+   `linux-firmware` first, then `dnf -y update`, then the live kernel patches (`uptrack-upgrade -y`, or
+   `ksplice -y kernel upgrade`) and `ksplice -y user upgrade` when user-space updates are waiting.
+   The job's log is `/var/log/pkg-update-<time>.log` on the host.
+3. **Looks** afterwards, read-only: how the job ended, Ksplice (and which processes it could not patch),
+   units that failed since, the default boot entry (a new Red Hat compatible kernel can become the default
+   on a UEK host), free space. A job that installed nothing and applied no Ksplice patch counts as
+   current, not updated.
+
+Then the check runs again and a second mail lists, worst first, what each host got and what is still
+waiting. **No host is ever rebooted** and no service is restarted by Jarvis (package scripts may restart
+their own services, as `dnf` always does). Rules that keep a host safe:
+
+- With less than `min_free_mb` (3000) free on the root disk after cleanup, the host is skipped and the
+  mail shows what holds the room. The package cache is bind-mounted onto `cache_dir` (`/var/oled` on
+  Oracle Cloud images) when that is a filesystem of its own with `min_cache_free_mb` (4000) free;
+  otherwise `extra_free_mb_without_cache_dir` (2000) more is needed. (An install script can refresh
+  repository data into the cache: more than a gigabyte on a host with many repositories.)
+- With less than `min_boot_mb` (300) free on `/boot`, the update goes ahead only if every new kernel
+  replaces an old one in the same transaction.
+- Hosts named in `production` go last, one at a time, in that order. One is **held** when the update
+  failed on a host of the same Oracle Linux major version earlier in the run.
+- A host whose package manager is busy is skipped; one still running after `host_timeout_minutes` (90)
+  is left to finish and reported. A failed update is not retried the same day.
+
+Try it with `./jarvis hosts --update --dry-run` (cleanup counted, nothing changed); run it for real with
+`./jarvis hosts --update [--only NAME] [--email]`. The last result is
+`~/Library/Caches/jarvis/infra-update.json`.
+
 ### Oracle Cloud alerts
 
 When a machine or database in Oracle Cloud (OCI) fails, OCI emails it and Jarvis reads the email through mail
@@ -355,6 +397,19 @@ cut into a briefing: playback is serialized. Every spoken alert is logged to
 
 Each feed's first poll after install records what already exists without announcing it, so a
 fresh install doesn't produce a burst of stale alerts.
+
+### Judgment: what an alert most likely means
+
+With `judgment.enabled`, the alert rules you name in `judgment.rules` think before they speak (`judgment.py`).
+Jarvis looks at what else it knows: the events of the last hour, what it already said, a package due today, the
+calendar around now, and how often the same thing happened in a day. One short model call turns that into the line:
+"Someone's in the driveway, probably the delivery due today."
+
+- It only words the alert and can never hold one back. If no good answer comes within `max_wait_seconds` (9), or the
+  answer no longer says where it was, the rule's own message is spoken. Rules marked `urgent` never wait for it.
+- `judgment.pictures` names cameras whose picture may go along to the model, so the line can say "a driver with two
+  boxes". That sends the picture to your LLM provider; cameras that are not named are never sent. It is told not to say
+  or guess who somebody is.
 
 ### Alerts by SMS (ClickSend)
 
@@ -517,6 +572,8 @@ Messages on `jarvis/say` respect quiet mode unless `"urgent": true` is set.
 | `com.jarvis.context` | JarvisContext, every 5 min (LaunchAgent) |
 | `com.jarvis.homekit` | JarvisHome bridge (LaunchAgent, kept alive) |
 | `com.jarvis.homekit-watchdog` | restarts the bridge when it dies, hangs or HomeKit notifications stall (LaunchAgent) |
+| `com.jarvis.netwatch` | the network display (LaunchAgent, kept alive; `netwatch.log`) |
+| `com.jarvis.minions` | the minions display (LaunchAgent, kept alive; `minions.log`) |
 | `~/Library/Logs/jarvis/` | `jarvis.log`, `scripts/` (text of every briefing), `alerts.jsonl`, helper logs |
 | `~/Library/Caches/jarvis/` | MQTT values and topic catalog, UniFi/energy/airspace/traffic state, `feeds/`, alert audio |
 
@@ -525,6 +582,7 @@ Messages on `jarvis/say` respect quiet mode unless `"urgent": true` is set.
 ./jarvis next                      # upcoming broadcasts
 ./jarvis cameras [--watch]         # cameras seen in detections
 ./jarvis hosts [--email]           # check the servers now (infrastructure:)
+./jarvis hosts --update [--dry-run] [--only NAME] [--email]   # then clean up and update them, no reboots
 tail -f ~/Library/Logs/jarvis/jarvis.log
 ```
 
@@ -558,8 +616,6 @@ than 15 minutes makes the forecast unavailable. Predictions appear in energy and
 briefings, in the dashboard, and through `./jarvis forecast`.
 
 **Persistent conditions.** Each rule watches a specific MQTT topic or wildcard and a JSON
-| `com.jarvis.netwatch` | the network display (LaunchAgent, kept alive; `netwatch.log`) |
-| `com.jarvis.minions` | the minions display (LaunchAgent, kept alive; `minions.log`) |
 `field`, with one of `equals`, `above`, or `below`. `for_minutes` controls the sustained
 duration before speech, `clear_minutes` debounces recovery, and `repeat_minutes` controls
 follow-ups (zero means once per episode). Numeric rules support `hysteresis`.
@@ -692,6 +748,57 @@ Apple's HomeView has no third-party SDK or App Store (launch, Nov 2026): third-p
 content comes only from a paired iPhone (small widgets, CarPlay audio/video apps). The
 display is therefore a web page; check that HomeView's Safari keeps it on screen.
 
+### Network display
+
+`netwatch/` is a second wall display, in the same style, for the network itself: a UniFi gateway
+(developed with UniFi OS 6.1 and UniFi Network 11.1) with everything attached to it. It runs as its own service, so the house
+display does not depend on it and neither can disturb the other. It only reads: the one kind of
+request it may send besides a GET is a search in the gateway's own logs.
+
+![Network display, rendered with demo data](docs/network.png)
+
+*The network display at 1920×1080, rendered with demo data: an invented house, with addresses reserved for documentation.*
+
+With a hundred devices, the rule is that healthy things are dots and counts, and only trouble gets
+a name. The display shows:
+
+- **The network, live:** the gateway in the middle, the internet connections above it, and below it every
+  switch, access point, power unit and bridge, laid out as they are wired. Dots on the lines are real
+  traffic. Point at a device for its details; left alone, the display tours them.
+- **Internet connections:** traffic, share of the load, latency, health checks, 5G signal, the last speed
+  test, and 24 hours of traffic.
+- **Hostile traffic:** connection attempts from outside that the gateway stopped, by country, service and
+  source, replayed on a map; intrusion detections, honeypot hits, port scanners. What UniFi records decides
+  what can be shown: attempts stopped by country blocking and intrusion prevention are recorded, those
+  dropped by the default "block everything" rule are not, unless you turn on logging for it. "Home devices
+  refused" is the other direction: devices at home that a rule kept away from the gateway, without the answers
+  to the gateway's own device discovery (mDNS, SSDP) and ICMP, which can run to a thousand a day.
+- **Alerts** with a severity, a start and a duration, and what was resolved in the last two days: devices
+  offline (a dead switch is one alert that names what it cuts off), internet connections down, slow or
+  failing their checks, overheating, VPN tunnels, cameras, door readers, phones and Connect displays, disks,
+  a UPS on battery, a surge of attempts, intrusions, an admin who never signed in before, unusually many
+  sign-ins, and home services that stop. When something cannot be read, its alerts stay as they were.
+  Alerts are shown only; nothing is spoken or texted.
+- **Updates waiting** for UniFi OS, devices, Homebridge and Home Assistant.
+- **Home services** (`netwatch.services`), Wi-Fi airtime, UniFi apps, power, and the network log.
+
+Set it up:
+
+1. Create a local UniFi account and put it in `.env` (`UNIFI_HOST`, `UNIFI_USERNAME`,
+   `UNIFI_PASSWORD`). The service only reads, so try the View Only role first (not tested yet).
+2. Fill in `netwatch:` in `config.yaml`. `.venv/bin/python -m netwatch --once` checks everything once
+   and prints the result.
+3. `./install.sh netwatch` (run it again after a change to the settings or the code). If macOS asks
+   whether Python may find devices on your local network, allow it.
+
+- **Local, live:** `http://<this-mac>:8792/?token=<HUD_TOKEN>`.
+- **Remote:** with `netwatch.remote.enabled`, the page and an encrypted snapshot go to a web folder of
+  their own, with the same key as the house display: `https://<host>/<path>/#k=<HUD_REMOTE_KEY>`. The
+  service notices when someone has the page open (from the time the web server last read the snapshot; the
+  file system must record access times). It then follows the gateway's event stream and uploads every
+  5 seconds; otherwise it polls every 20 seconds and uploads every 30. Make the folder first, and
+  make it writable for the account used.
+
 ### Minions display
 
 `minions/` is a third wall display, for whoever runs so many Claude Code and Codex sessions, on so many
@@ -786,57 +893,6 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
 
 **Encounter reviews.** In **Timeline → Private notes**, link the observations you choose. Review their timestamps, channel and proximity, export those entries, or preview the summary before sending it to Guard.
 
-### Network display
-
-`netwatch/` is a second wall display, in the same style, for the network itself: a UniFi gateway
-(developed with UniFi OS 6.1 and UniFi Network 11.1) with everything attached to it. It runs as its own service, so the house
-display does not depend on it and neither can disturb the other. It only reads: the one kind of
-request it may send besides a GET is a search in the gateway's own logs.
-
-![Network display, rendered with demo data](docs/network.png)
-
-*The network display at 1920×1080, rendered with demo data: an invented house, with addresses reserved for documentation.*
-
-With a hundred devices, the rule is that healthy things are dots and counts, and only trouble gets
-a name. The display shows:
-
-- **The network, live:** the gateway in the middle, the internet connections above it, and below it every
-  switch, access point, power unit and bridge, laid out as they are wired. Dots on the lines are real
-  traffic. Point at a device for its details; left alone, the display tours them.
-- **Internet connections:** traffic, share of the load, latency, health checks, 5G signal, the last speed
-  test, and 24 hours of traffic.
-- **Hostile traffic:** connection attempts from outside that the gateway stopped, by country, service and
-  source, replayed on a map; intrusion detections, honeypot hits, port scanners. What UniFi records decides
-  what can be shown: attempts stopped by country blocking and intrusion prevention are recorded, those
-  dropped by the default "block everything" rule are not, unless you turn on logging for it. "Home devices
-  refused" is the other direction: devices at home that a rule kept away from the gateway, without the answers
-  to the gateway's own device discovery (mDNS, SSDP) and ICMP, which can run to a thousand a day.
-- **Alerts** with a severity, a start and a duration, and what was resolved in the last two days: devices
-  offline (a dead switch is one alert that names what it cuts off), internet connections down, slow or
-  failing their checks, overheating, VPN tunnels, cameras, door readers, phones and Connect displays, disks,
-  a UPS on battery, a surge of attempts, intrusions, an admin who never signed in before, unusually many
-  sign-ins, and home services that stop. When something cannot be read, its alerts stay as they were.
-  Alerts are shown only; nothing is spoken or texted.
-- **Updates waiting** for UniFi OS, devices, Homebridge and Home Assistant.
-- **Home services** (`netwatch.services`), Wi-Fi airtime, UniFi apps, power, and the network log.
-
-Set it up:
-
-1. Create a local UniFi account and put it in `.env` (`UNIFI_HOST`, `UNIFI_USERNAME`,
-   `UNIFI_PASSWORD`). The service only reads, so try the View Only role first (not tested yet).
-2. Fill in `netwatch:` in `config.yaml`. `.venv/bin/python -m netwatch --once` checks everything once
-   and prints the result.
-3. `./install.sh netwatch` (run it again after a change to the settings or the code). If macOS asks
-   whether Python may find devices on your local network, allow it.
-
-- **Local, live:** `http://<this-mac>:8792/?token=<HUD_TOKEN>`.
-- **Remote:** with `netwatch.remote.enabled`, the page and an encrypted snapshot go to a web folder of
-  their own, with the same key as the house display: `https://<host>/<path>/#k=<HUD_REMOTE_KEY>`. The
-  service notices when someone has the page open (from the time the web server last read the snapshot; the
-  file system must record access times). It then follows the gateway's event stream and uploads every
-  5 seconds; otherwise it polls every 20 seconds and uploads every 30. Make the folder first, and
-  make it writable for the account used.
-
 **School and hospital help.** Open **Get Help → Get help here** for role-specific school and hospital services, family updates, staff acknowledgment and private class accountability. **Get Help → School emergency help** offers silent local guidance and U.S. emergency calling. Authorized school and district bulletins persist until an explicit all-clear. Try the fictional district, including a disconnected student and family reunification, with `.venv/bin/python drills.py --school-drill --port 18942`. Institutions issue access separately from household pairing. Staff and shared kiosks can use the browser portal. **Get Help → Oracle Radio** opens a configured Oracle workspace with the intended channel shown in Jarvis. [Institution setup, workflows and radio support](docs/institution-help.md)
 
 **Replay and draft a handoff.** Run the following from the repository root for a synthetic reserve incident, a late observation and a rejected contact notification. The optional handoff command also accepts an authorized JSON incident with a title, timestamped entries and optional questions.
@@ -853,6 +909,9 @@ Set it up:
   setup code). The repo has only `.env.example` and `config.example.yaml`.
 - **Wall display:** the remote copy is encrypted end to end. The local one needs
   `HUD_TOKEN`.
+- **Network display** (`netwatch`): its snapshot holds device names, your public addresses and the addresses
+  of people who tried to get in, but no hardware addresses, keys or passwords. The remote copy is encrypted
+  like the house display's; the local one needs `HUD_TOKEN` (without one it is served on the Mac only).
 - **Minions display** (`minions`): its snapshot holds titles of sessions, the start of the agent's last answer (not
   your messages), commands, folder names, and the e-mail addresses of your subscriptions. Whatever looks like a password, key
   or token is cut out on the machine itself, before it is sent; that is a filter for known forms, not a guarantee. The remote copy is
@@ -863,7 +922,8 @@ Set it up:
   `~/Library/Caches/jarvis/hud-shots` and encrypted on the web server; both copies are
   removed when the time is up, also after a restart.
 - **Server check** (`infrastructure`): the script in `infra.py` (`REMOTE`) is all that runs on a host, and
-  it only reads. Host names and their patch state are in the status the display gets, so they also reach
+  it only reads. The morning update (`infrastructure.update`, off unless enabled) changes hosts: the
+  scripts in `infra_update.py` are all it runs, and they never reboot. Host names and their patch state are in the status the display gets, so they also reach
   the remote page (encrypted) and the morning mail.
 - **Oracle Cloud alerts:** `helpers/oci_alerts_setup.py` only creates topics, alarms, event rules and
   announcement subscriptions; it reads nothing from machines or databases. The alert address you give it is
@@ -889,6 +949,3 @@ Set it up:
 | CAL FIRE returns 403 | expected; wildfires come from NIFC WFIGS |
 | A speaker shows `needs pairing` / playback fails with HTTP 470 | screen devices (Apple TV, HomeView) need `./jarvis pair`; see section 7 |
 | A HomePod is "not found on the network" | it may be installing a HomePod update or restarting after a rename; retry in a few minutes |
-- **Network display** (`netwatch`): its snapshot holds device names, your public addresses and the addresses
-  of people who tried to get in, but no hardware addresses, keys or passwords. The remote copy is encrypted
-  like the house display's; the local one needs `HUD_TOKEN` (without one it is served on the Mac only).

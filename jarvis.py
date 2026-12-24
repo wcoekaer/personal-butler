@@ -50,6 +50,7 @@ from planning import EnergyPlanner
 import operations
 import sms as smsmod
 import camshots
+import judgment
 import infra
 
 JOURNAL = None
@@ -62,18 +63,22 @@ DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 log = logging.getLogger("jarvis")
 
-SPEECH_SYSTEM_PROMPT = """\
+# Who is speaking; `persona:` in config.yaml replaces it.
+DEFAULT_PERSONA = """\
 You are {assistant}, the household's resident AI: a composed, impeccably polite \
 British butler of an assistant. Your manner is calm, precise and quietly \
 confident, with a dry, understated wit used sparingly. You are never gushing, \
 never chatty, and never use exclamation marks. You may occasionally address the \
-listener as "sir".
+listener as "sir". Use British phrasing."""
+
+SPEECH_SYSTEM_PROMPT = """\
+{persona}
 
 Your words will be converted to speech and played on HomePod speakers, so:
 - Write plain spoken prose only: no markdown, no bullet characters, no headings, \
 no emoji, no URLs, no citations or source lists.
 - Spell things the way they should be spoken (say "62 degrees", "3 PM").
-- Use British phrasing and spelling, but Fahrenheit and American units for weather.
+- Use American spelling, Fahrenheit and American units.
 - Vary your greetings and turns of phrase from one briefing to the next; never \
 open the same way twice in a row.
 - Do not mention that you searched the web or describe your process; just deliver \
@@ -111,6 +116,8 @@ def load_config(path: Path) -> dict:
     # the assistant's spoken name (persona, prompts' {assistant_name}, HUD wordmark, Siri switch default)
     cfg['assistant_name'] = str(cfg.get('assistant_name') or 'Hearth').strip()
     cfg['llm']['_assistant_name'] = cfg['assistant_name']
+    cfg['llm']['_persona'] = str(cfg.get('persona') or '').strip().replace(
+        '{listener}', str(cfg.get('listener_name') or 'the listener'))
     validate_rules(cfg.get('conditions') or [])
     planning = cfg['energy_planning']
     for key, default, low, high in (('history_days', 21, 1, 90), ('min_days', 3, 1, 30),
@@ -132,9 +139,7 @@ def load_config(path: Path) -> dict:
         if b["name"] in seen:
             raise ValueError("duplicate broadcast name: %s" % b["name"])
         seen.add(b["name"])
-        b.setdefault("homepods", default_homepods)
-        if not b["homepods"]:
-            raise ValueError("broadcast %s has no homepods (set top-level 'homepods')" % b["name"])
+        b.setdefault("homepods", default_homepods)  # an empty list pauses playback: nothing is streamed
         b["times"] = expand_times(b)
         days = b.get("days") or DAY_NAMES
         b["days"] = [DAY_NAMES.index(d.lower()[:3]) for d in days]
@@ -1451,7 +1456,8 @@ BRIEFING_SCHEMA = {'type': 'object', 'additionalProperties': False,
 
 
 def speech_instructions(llm):
-    base = SPEECH_SYSTEM_PROMPT.replace('{assistant}', llm.get('_assistant_name') or 'Hearth')
+    base = SPEECH_SYSTEM_PROMPT.replace('{persona}', llm.get('_persona') or DEFAULT_PERSONA)
+    base = base.replace('{assistant}', llm.get('_assistant_name') or 'Hearth')
     if llm.get('_structured'):
         return base + ('\nFor this request, wrap your answer in a JSON object with exactly '
                'speech (the spoken prose following all style rules above) and mentioned_fact_ids '
@@ -1505,18 +1511,34 @@ def ask_anthropic(prompt: str, llm: dict) -> str:
     return text
 
 
-def ask_json(prompt: str, llm: dict) -> str:
-    """Short structured call (no web search, no speech style), e.g. headline triage."""
+def ask_json(prompt: str, llm: dict, picture: Optional[bytes] = None, timeout: Optional[float] = None) -> str:
+    """Short structured call (no web search, no speech style), e.g. headline triage. `picture`
+    (a JPEG) goes along with the prompt and is not stored by the service. With a `timeout`
+    (seconds) there is one try and little reasoning: somebody is waiting for the answer."""
+    import base64
+
+    options = {"max_retries": 0, "timeout": timeout} if timeout else {"max_retries": 3}
+    encoded = base64.b64encode(picture).decode() if picture else ""
     if llm.get("provider") == "anthropic":
         import anthropic
 
-        r = anthropic.Anthropic(max_retries=3).messages.create(
-            model=llm.get("model"), max_tokens=2000, messages=[{"role": "user", "content": prompt}])
+        content = prompt if not picture else [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": encoded}},
+            {"type": "text", "text": prompt}]
+        r = anthropic.Anthropic(**options).messages.create(
+            model=llm.get("model"), max_tokens=2000, messages=[{"role": "user", "content": content}])
         return "".join(getattr(b, "text", "") for b in r.content).strip()
     import openai
 
-    r = openai.OpenAI(max_retries=3).responses.create(model=llm.get("model", "gpt-5"),
-                                                      instructions="Reply with JSON only.", input=prompt)
+    model, extra = llm.get("model", "gpt-5"), {}
+    if picture:
+        prompt = [{"role": "user", "content": [
+            {"type": "input_text", "text": prompt},
+            {"type": "input_image", "image_url": "data:image/jpeg;base64," + encoded}]}]
+        extra["store"] = False
+    if timeout and model.startswith("gpt-5"):
+        extra["reasoning"] = {"effort": "low"}
+    r = openai.OpenAI(**options).responses.create(model=model, instructions="Reply with JSON only.", input=prompt, **extra)
     return r.output_text.strip()
 
 
@@ -1666,21 +1688,64 @@ def synthesize(text: str, cfg: dict, workdir: Path, chime: bool = True) -> Path:
 # --------------------------------------------------------------------------- playback
 
 
+# Where each speaker was last seen ({name in lower case: address}), so that an alert can go
+# straight to it. Searching the whole network always takes the full 8 seconds.
+SPEAKERS_FILE = Path(os.path.expanduser("~/Library/Caches/jarvis/speakers.json"))
+
+
+def load_speaker_addresses() -> Dict[str, str]:
+    try:
+        saved = json.loads(SPEAKERS_FILE.read_text())
+        return {name: address for name, address in saved.items() if address and isinstance(address, str)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_speaker_addresses(addresses: Dict[str, str]) -> None:
+    try:
+        SPEAKERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = SPEAKERS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(addresses, indent=1, sort_keys=True))
+        tmp.replace(SPEAKERS_FILE)
+    except OSError as e:
+        log.warning("could not save the speaker addresses: %s", e)
+
+
 async def find_devices(names: List[str], timeout: int = 8) -> Dict[str, object]:
+    """The named speakers, first at the address each one had last time (a tenth of a second).
+    What answers there must still have that name: addresses move between devices. Only a
+    speaker not found that way is searched for on the whole network."""
     import pyatv
 
     loop = asyncio.get_running_loop()
-    found = {}
-    confs = await pyatv.scan(loop, timeout=timeout)
-    by_name = {}
-    for c in confs:
-        by_name.setdefault(c.name.lower(), c)
+    known = load_speaker_addresses()
+    found: Dict[str, object] = {}
+
+    def take(confs) -> None:
+        by_name: Dict[str, object] = {}
+        for c in confs:
+            by_name.setdefault(c.name.lower(), c)
+        found.update({n: by_name[n.lower()] for n in names if n not in found and n.lower() in by_name})
+
+    hosts = sorted({known[n.lower()] for n in names if n.lower() in known})
+    if hosts:
+        try:
+            take(await pyatv.scan(loop, timeout=2, hosts=hosts))
+        except Exception as e:
+            log.warning("speakers not reachable at their last addresses (%s); searching the network", e)
+    if any(n not in found for n in names):
+        confs = await pyatv.scan(loop, timeout=timeout)
+        take(confs)
+        seen: Dict[str, str] = {}
+        for c in confs:
+            seen.setdefault(c.name.lower(), str(c.address))
+        gone = {n.lower() for n in names if n not in found}        # not worth asking there again
+        addresses = {n: a for n, a in dict(known, **seen).items() if n not in gone}
+        if addresses != known:
+            save_speaker_addresses(addresses)
     for name in names:
-        conf = by_name.get(name.lower())
-        if conf is None:
+        if name not in found:
             log.error("HomePod %r not found on the network", name)
-        else:
-            found[name] = conf
     return found
 
 
@@ -1742,6 +1807,9 @@ async def play(audio: Path, homepods: List[str], volume: Optional[float], result
 
 
 async def _play(audio: Path, homepods: List[str], volume: Optional[float], result_map=None) -> bool:
+    if not homepods:  # speakers paused in config: deliberately silent, not a failure
+        log.info("no HomePods configured: not played")
+        return True
     if result_map is not None:
         result_map.update({name: False for name in homepods})
     devices = await find_devices(homepods)
@@ -2047,10 +2115,19 @@ class Alerter:
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.queue: Optional[asyncio.Queue] = None
         self.last_fired: Dict[str, dt.datetime] = {}
+        self.tasks: set = set()                      # alerts on their way to the speakers
         self.audio_dir = Path(os.path.expanduser("~/Library/Caches/jarvis/alerts"))
         self.ready = False
         # alerts (never briefings) also go out by SMS when `sms:` is enabled
         self.sms = smsmod.SmsRelay(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), journal=JOURNAL)
+        # what an alert most likely means, asked just before it is spoken (`judgment:`)
+        llm = dict(cfg.get("llm") or {}, web_search=False)
+        if (cfg.get("judgment") or {}).get("model"):
+            llm["model"] = cfg["judgment"]["model"]
+        self.judge = judgment.Judge(cfg, None, JOURNAL)
+        self.judge.ask = lambda prompt, picture=None: ask_json(prompt, llm, picture, timeout=self.judge.max_wait_s)
+        self.judge.persona = (llm.get("_persona") or DEFAULT_PERSONA).replace(
+            "{assistant}", cfg.get("assistant_name") or "Hearth")
 
     @staticmethod
     def event_facts(ev):
@@ -2195,9 +2272,12 @@ class Alerter:
                     break
                 text = self.render(random.choice(rule["messages"]), ev)
                 texted = rule.get("sms", True) is not False
-                if SHOTS and SHOTS.wants(ev, rule):
-                    SHOTS.request(ev, rule)   # a picture for the display: silent, so quiet mode doesn't apply
-                if QUIET and QUIET.active(now) and not rule.get("urgent"):
+                silent = bool(QUIET and QUIET.active(now) and not rule.get("urgent"))
+                judged = not silent and self.judge.wants(rule)
+                picture = None
+                if SHOTS and SHOTS.wants(ev, rule):   # for the display: silent, so quiet mode doesn't apply
+                    picture = SHOTS.request(ev, rule, look=judged and self.judge.may_look(ev))
+                if silent:
                     log.info("alert %s suppressed (quiet mode)", name)
                     if texted:   # only with sms.during_quiet; the relay keeps its own cooldown here
                         self.sms.forward("alert", name, text, quiet=True, key=cooldown_key,
@@ -2206,20 +2286,41 @@ class Alerter:
                 self.last_fired[cooldown_key] = now
                 if JOURNAL:
                     JOURNAL.put('cooldown:' + cooldown_key, now.timestamp())
-                if texted:
-                    self.sms.forward("alert", name, text, key=cooldown_key, cooldown=cooldown.total_seconds())
-                homepods = rule.get("homepods") or self.cfg.get("alert_homepods") or self.cfg.get("homepods")
-                volume = rule.get("volume", self.cfg["playback"].get("volume"))
-                log.info("alert %s: %r -> %s", name, text, ", ".join(homepods))
-                aid = JOURNAL.announcement('alert', name, text, homepods, ev.get('_event_id'),
-                                           facts=self.event_facts(ev)) if JOURNAL else None
-                asyncio.create_task(self._speak(text, homepods, volume, aid, (name, ev)))
+                sms = dict(key=cooldown_key, cooldown=cooldown.total_seconds()) if texted else None
+                if judged:
+                    self._start(self._think_first(rule, name, ev, text, sms, picture))
+                else:
+                    self._announce(rule, name, ev, text, sms)
                 break  # first matching rule wins
 
-    async def _speak(self, text: str, homepods: List[str], volume, aid=None, legacy=None) -> None:
+    def _start(self, job) -> None:
+        task = asyncio.create_task(job)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def _think_first(self, rule: dict, name: str, ev: dict, plain: str, sms: Optional[dict],
+                           picture: Optional[asyncio.Future]) -> None:
+        text = await self.judge.line(rule, ev, plain, picture)
+        self._announce(rule, name, ev, text, sms, once=text != plain)
+
+    def _announce(self, rule: dict, name: str, ev: dict, text: str, sms: Optional[dict], once: bool = False) -> None:
+        """Text the alert of a rule, and speak it in the background."""
+        if sms:
+            self.sms.forward("alert", name, text, **sms)
+        homepods = rule.get("homepods") or self.cfg.get("alert_homepods") or self.cfg.get("homepods")
+        volume = rule.get("volume", self.cfg["playback"].get("volume"))
+        log.info("alert %s: %r -> %s", name, text, ", ".join(homepods))
+        aid = JOURNAL.announcement('alert', name, text, homepods, ev.get('_event_id'),
+                                   facts=self.event_facts(ev)) if JOURNAL else None
+        self._start(self._speak(text, homepods, volume, aid, (name, ev), once))
+
+    async def _speak(self, text: str, homepods: List[str], volume, aid=None, legacy=None, once: bool = False) -> None:
+        """`once`: a line that won't come again, so its audio is not kept in the cache."""
         try:
-            audio = await asyncio.to_thread(self.audio_for, text)
-            ok = await deliver(audio, homepods, volume, aid)
+            with tempfile.TemporaryDirectory(prefix="jarvis-") as tmp:
+                audio = await (asyncio.to_thread(synthesize, text, self.cfg, Path(tmp), False) if once
+                               else asyncio.to_thread(self.audio_for, text))
+                ok = await deliver(audio, homepods, volume, aid)
             if ok and legacy:
                 record_alert(legacy[0], legacy[1], text)
         except Exception as exc:
@@ -3255,6 +3356,10 @@ def main() -> int:
     sm.add_argument("--to", action="append", help="phone number in international format (default: sms.to)")
     hosts = sub.add_parser("hosts", help="check the servers now (infrastructure: in config.yaml)")
     hosts.add_argument("--email", action="store_true", help="also mail the report")
+    hosts.add_argument("--update", action="store_true",
+                       help="then clean up and update the hosts (infrastructure.update), no reboots")
+    hosts.add_argument("--dry-run", action="store_true", help="with --update: only say what would be done")
+    hosts.add_argument("--only", action="append", metavar="NAME", help="with --update: only this host (repeatable)")
     import campus
     campus.arguments(sub)
     mobile_pair = sub.add_parser('mobile-pair', help='issue a private iPhone pairing link')
@@ -3338,6 +3443,13 @@ def main() -> int:
         print(servers.report()[1])
         if args.email:
             servers.mail()
+        if args.update or args.dry_run:
+            import infra_update
+            updater = infra_update.Updater(servers)
+            updater.run(dry_run=args.dry_run, only=args.only)
+            print(updater.report()[1])
+            if args.email:
+                updater.mail()
     elif args.cmd == "sms":
         return asyncio.run(smsmod.send_test(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), args.text, args.to))
     elif args.cmd == "say":

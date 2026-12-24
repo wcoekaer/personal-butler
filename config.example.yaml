@@ -6,6 +6,8 @@
 
 # Default HomePods for broadcasts that don't list their own.
 # Names must match the AirPlay names exactly; run `./jarvis devices` to list them.
+# An empty list (homepods: [], also per broadcast or for alert_homepods) pauses playback:
+# briefings are still written, archived and emailed, alerts still texted, nothing is streamed.
 homepods:
   - Kitchen
 
@@ -14,6 +16,10 @@ assistant_name: Hearth          # what the assistant is called: spoken persona, 
                                 # the HUD wordmark, Siri switch default; pick your own
 listener_name: Alex                 # <-- your first name
 name_probability: 0.35         # chance a given briefing greets you by name
+# Who is speaking; leave out for the British butler. The voice itself is under tts:.
+# persona: |
+#   You are {assistant}, a warm, gentle friend talking only to {listener}. Use simple everyday
+#   words, speak to {listener} directly, and say plainly when something is serious.
 
 llm:
   provider: openai             # openai | anthropic
@@ -419,6 +425,19 @@ infrastructure:
   #                            # repository data there, which can be more than a gigabyte
   # disk_warn_percent: 90      # root disk: amber from here,
   # disk_crit_percent: 97      # red from here
+  # update:                    # after the check's mail: clean up and update every host it reached, then
+  #   enabled: true            # check again and mail what was done. Never reboots. See README section 5.
+  #   production: [db1]        # last, one at a time in this order; held if a host of the same release failed
+  #   skip: [build-box]        # never updated (still checked)
+  #   min_free_mb: 3000        # free on / after cleanup, with the package cache on cache_dir
+  #   extra_free_mb_without_cache_dir: 2000
+  #   cache_dir: /var/oled     # package cache bind-mounted here when it is its own filesystem
+  #   min_cache_free_mb: 4000
+  #   min_boot_mb: 300         # below this, only when every new kernel replaces an old one
+  #   journal_max: 300M        # systemd journal kept
+  #   log_days: 14             # rotated logs this old are removed; newer ones compressed
+  #   parallel: 4              # hosts updated at once (production always one at a time)
+  #   host_timeout_minutes: 90
 
 # Alerts by SMS through ClickSend (sms.py). Every alert Jarvis speaks -- alert rules and
 # persistent conditions -- is also texted; scheduled briefings never are. Credentials in .env:
@@ -481,6 +500,35 @@ hud:
     identity: ~/.ssh/id_ed25519
     path: /var/www/example/jarvis
 
+# Network display: a second wall display, for a UniFi network (the netwatch/ folder). A service of its own:
+# ./install.sh netwatch. It only reads from UniFi. Sign-in: UNIFI_HOST, UNIFI_USERNAME, UNIFI_PASSWORD in .env
+# (a local account). HUD_TOKEN and HUD_REMOTE_KEY are shared with the house display.
+netwatch:
+  enabled: false
+  port: 8792
+  apps: [protect, access, talk, connect]    # the UniFi applications you run on the gateway
+  # nvr: {host: 192.0.2.20}      # a separate Protect NVR; needs PROTECT_NVR_API_KEY
+  latency_warn_ms: 150             # an internet connection slower than this is a warning
+  spike_min: 100                   # attempts in one hour before it can count as a surge (and 3x the normal hour)
+  quiet_after_days: 7              # a warning that lasts longer than this becomes a quiet note
+  ignore: []                       # alert titles never to raise, e.g. "Spare AP offline" ("*" matches anything)
+  services:                        # what else should be running. level: crit shows it in red; default warn
+    - {name: Homebridge, kind: homebridge, url: "https://homebridge.example.com:8581", level: crit}    # its UI
+    - {name: Home Assistant, kind: homeassistant, url: "http://192.0.2.30:8123", level: crit}
+    - {name: MQTT broker, kind: mqtt, level: crit}                     # MQTT_* in .env
+    - {name: Hearth, kind: file, path: ~/Library/Caches/jarvis/hud-status.json, max_age_seconds: 240, level: crit}
+    - {name: HomeKit to MQTT, kind: mqtt_heartbeat, topic: homekit/bridge/heartbeat, max_age_seconds: 300}
+    - {name: Protect to MQTT, kind: mqtt_topic, topic: /unifi/protect/availability, expect: online}
+    - {name: Lighting bridge, kind: client, match: lighting-bridge}    # on the network: UniFi name, host name or address
+    # - {name: Media server, kind: http, url: "http://192.0.2.40:32400/identity"}
+    # - {name: Backup server, kind: tcp, host: 192.0.2.41, port: 22}
+  remote:                          # a web folder of its own, beside the house display's
+    enabled: false
+    host: www.example.com
+    identity: ~/.ssh/id_ed25519
+    path: /var/www/example/network
+    # watched_seconds: 5 / idle_seconds: 30 under netwatch set how often it uploads
+
 # Minions display: a third wall display, for your Claude and Codex sessions on all your machines (the minions/ folder).
 # A service of its own: ./install.sh minions. It only reads the files both tools keep, and the process list.
 # HUD_TOKEN and HUD_REMOTE_KEY are shared with the other displays.
@@ -514,35 +562,6 @@ homekit:
     - {name: Hearth Energy, broadcast: energy}
     - {name: Hearth Quiet, type: quiet}
   quiet_until: "07:00"
-# Network display: a second wall display, for a UniFi network (the netwatch/ folder). A service of its own:
-# ./install.sh netwatch. It only reads from UniFi. Sign-in: UNIFI_HOST, UNIFI_USERNAME, UNIFI_PASSWORD in .env
-# (a local account). HUD_TOKEN and HUD_REMOTE_KEY are shared with the house display.
-netwatch:
-  enabled: false
-  port: 8792
-  apps: [protect, access, talk, connect]    # the UniFi applications you run on the gateway
-  # nvr: {host: 192.0.2.20}      # a separate Protect NVR; needs PROTECT_NVR_API_KEY
-  latency_warn_ms: 150             # an internet connection slower than this is a warning
-  spike_min: 100                   # attempts in one hour before it can count as a surge (and 3x the normal hour)
-  quiet_after_days: 7              # a warning that lasts longer than this becomes a quiet note
-  ignore: []                       # alert titles never to raise, e.g. "Spare AP offline" ("*" matches anything)
-  services:                        # what else should be running. level: crit shows it in red; default warn
-    - {name: Homebridge, kind: homebridge, url: "https://homebridge.example.com:8581", level: crit}    # its UI
-    - {name: Home Assistant, kind: homeassistant, url: "http://192.0.2.30:8123", level: crit}
-    - {name: MQTT broker, kind: mqtt, level: crit}                     # MQTT_* in .env
-    - {name: Hearth, kind: file, path: ~/Library/Caches/jarvis/hud-status.json, max_age_seconds: 240, level: crit}
-    - {name: HomeKit to MQTT, kind: mqtt_heartbeat, topic: homekit/bridge/heartbeat, max_age_seconds: 300}
-    - {name: Protect to MQTT, kind: mqtt_topic, topic: /unifi/protect/availability, expect: online}
-    - {name: Lighting bridge, kind: client, match: lighting-bridge}    # on the network: UniFi name, host name or address
-    # - {name: Media server, kind: http, url: "http://192.0.2.40:32400/identity"}
-    # - {name: Backup server, kind: tcp, host: 192.0.2.41, port: 22}
-  remote:                          # a web folder of its own, beside the house display's
-    enabled: false
-    host: www.example.com
-    identity: ~/.ssh/id_ed25519
-    path: /var/www/example/network
-    # watched_seconds: 5 / idle_seconds: 30 under netwatch set how often it uploads
-
   # homepods: [Kitchen]        # where on-demand briefings play (default: the broadcast's)
   port: 51826
   pincode: "123-45-678"        # <-- choose your own 8-digit setup code
@@ -550,6 +569,16 @@ netwatch:
     - "One moment, sir. Gathering the latest."
     - "Right away. Let me see what's new."
     - "Certainly. Bringing you up to date."
+
+# Judgment: the named alert rules look at what else is known before they speak, and say what it probably means
+# ("probably the delivery due today"). One short model call; the rule's own message when no answer comes in time.
+# judgment:
+#   enabled: true
+#   rules: [person]              # names of alert rules; urgent ones never wait
+#   pictures: []                 # cameras whose picture may be sent to the model, e.g. [Driveway]
+#   window_minutes: 60
+#   max_wait_seconds: 9
+#   # model: gpt-5.5             # default: llm.model
 
 # Real-time alerts, spoken as soon as the event arrives (between the regular
 # updates). kinds: detection (types: person, vehicle, package, doorbell ring...;

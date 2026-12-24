@@ -6,7 +6,8 @@ Announcements to a topic's subscribers. parse() turns one into what Jarvis says:
   {"kind": "oci_alert_urgent" | "oci_alert" | "oci_resolved" | "oci_notice",
    "device": dedupe key, "subject": the sentence, "detail": where it is,
    "where": short place for briefings and the HUD, "quiet": True = briefing only,
-   "firing": key of an alarm that started, "cleared": key of an alarm that ended}
+   "firing": key of an alarm that started, "cleared": key of an alarm that ended,
+   "machine_id": the OCID of the machine a machine alarm is about}
 
 or None for mail that is not an alert (subscription confirmations).
 
@@ -42,6 +43,7 @@ EVENTS = {
     "databaseservice.deleteautonomousdatabase.end": ("the database {n} was deleted", "quiet"),
     "databaseservice.restartautonomousdatabase.end": ("the database {n} was restarted", "quiet"),
 }
+TERMINATED = "com.oraclecloud.computeapi.terminateinstance.end"
 ACTIONS = {"STOP": "stopped", "SOFTSTOP": "stopped", "START": "started", "RESET": "restarted",
            "SOFTRESET": "restarted", "REBOOTMIGRATE": "moved to new hardware"}
 ANNOUNCEMENTS = {"ACTION_REQUIRED": "action required", "EMERGENCY_MAINTENANCE": "emergency maintenance",
@@ -56,6 +58,18 @@ def field(text: str, name: str) -> str:
     return re.sub(r'\\(.)', r'\1', m.group(1)) if m else ""
 
 
+def machine_id(text: str) -> str:
+    """The OCID of the machine a message is about ("" when it is about something else)."""
+    ocid = field(text, "resourceId")
+    return ocid if ocid.startswith("ocid1.instance.") else ""
+
+
+def terminated(text: str) -> str:
+    """The OCID of the machine this message says was terminated, else "". An OCID is never used
+    again, so whatever an alarm says about that machine afterwards is only the termination."""
+    return machine_id(text) if field(text, "eventType") == TERMINATED else ""
+
+
 def region_of(sender: str) -> str:
     m = re.search(r"notification\.([a-z0-9-]+)\.oci\.", sender or "")
     return PLACES.get(m.group(1), m.group(1)) if m else ""
@@ -67,9 +81,9 @@ def words(camel: str) -> str:
 
 
 def notice(kind: str, device: str, subject: str, detail: str, where: str, quiet: bool = False,
-           firing: Optional[str] = None, cleared: Optional[str] = None) -> dict:
+           firing: Optional[str] = None, cleared: Optional[str] = None, machine: str = "") -> dict:
     return {"kind": kind, "device": device, "subject": subject, "detail": detail, "where": where,
-            "quiet": quiet, "firing": firing, "cleared": cleared}
+            "quiet": quiet, "firing": firing, "cleared": cleared, "machine_id": machine}
 
 
 def parse_alarm(subject: str, text: str, sender: str) -> dict:
@@ -93,9 +107,10 @@ def parse_alarm(subject: str, text: str, sender: str) -> dict:
     where = ", ".join(x for x in (tenancy, region) if x)
     key = "oci|%s|%s|%s" % (place, what.strip().lower(), name)
     if ended:
-        return notice("oci_resolved", key, said, detail, where, quiet=state == "RESET", cleared=key)
+        return notice("oci_resolved", key, said, detail, where, quiet=state == "RESET", cleared=key,
+                      machine=machine_id(text))
     level = "urgent" if field(text, "severity").upper() == "CRITICAL" else "alert"
-    return notice(KIND[level], key, said, detail, where, firing=key)
+    return notice(KIND[level], key, said, detail, where, firing=key, machine=machine_id(text))
 
 
 def parse_event(subject: str, text: str, sender: str) -> dict:

@@ -16,7 +16,8 @@ FOOTER = ("\n\n--\nYou are receiving notifications as a subscriber to the topic:
           "https://cell1.notification.us-ashburn-1.oci.oraclecloud.com/20181201/subscriptions/x/unsubscription?token=t\n")
 
 
-def alarm(kind="OK_TO_FIRING", severity="CRITICAL", what="machine unhealthy", name="web-1", dim="resourceDisplayName"):
+def alarm(kind="OK_TO_FIRING", severity="CRITICAL", what="machine unhealthy", name="web-1", dim="resourceDisplayName",
+          ocid="ocid1.instance.oc1.iad.example"):
     """An alarm message as OCI sends it with PRETTY_JSON (Mail's plain-text view of the email)."""
     title = "example-tenancy Ashburn: " + what
     body = {"dedupeKey": "d-1", "title": title,
@@ -24,7 +25,7 @@ def alarm(kind="OK_TO_FIRING", severity="CRITICAL", what="machine unhealthy", na
             "type": kind, "severity": severity, "timestamp": "2026-11-30T01:42:00Z",
             "alarmMetaData": [{"id": "ocid1.alarm.oc1.iad.example", "status": "FIRING" if "FIRING" in kind[-6:] else "OK",
                                "severity": severity, "namespace": "oci_compute_infrastructure_health",
-                               "dimensions": [{dim: name, "region": "us-ashburn-1"}]}],
+                               "dimensions": [{dim: name, "resourceId": ocid, "region": "us-ashburn-1"}]}],
             "version": 1.7}
     return title, json.dumps(body, indent=1) + FOOTER
 
@@ -172,6 +173,57 @@ class MailWatchOciTests(unittest.TestCase):
         m["received"] = (now - dt.timedelta(hours=3)).isoformat()
         self.assertEqual(self.snap([m]), [])
         self.assertEqual(len(self.f.hud_items(now)), 1)
+
+    # --- a machine someone terminated: it stops reporting, and that is no news ------------------
+    TERMINATED = "com.oraclecloud.computeapi.terminateinstance.end"
+
+    def said(self):
+        return [(e["kind"], e["subject"]) for e in self.f.events]
+
+    def test_a_terminated_machine_that_stops_reporting_is_not_an_alarm(self):
+        self.snap([self.msg("1", event(self.TERMINATED))])
+        self.snap([self.msg("2", alarm(what="machine not reporting"))])
+        self.assertEqual(self.said(), [("oci_alert", "the machine web-1 was terminated")])
+        self.assertEqual(self.f.hud_items(dt.datetime.now()), [])
+        lines = self.f.lines(dt.datetime.now())
+        self.assertEqual(lines, ["- Oracle Cloud email: the machine web-1 was terminated (Production compartment, Ashburn)"])
+
+    def test_nor_is_it_reported_as_back_when_the_alarm_runs_out(self):
+        """OCI ends the alarm of a machine that no longer exists about two hours later."""
+        self.snap([self.msg("1", event(self.TERMINATED))])
+        self.snap([self.msg("2", alarm(what="machine not reporting"))])
+        self.snap([self.msg("3", alarm(what="machine not reporting", kind="RESET"))])
+        self.snap([self.msg("4", alarm(what="machine not reporting", kind="FIRING_TO_OK"))])
+        self.assertEqual(self.said(), [("oci_alert", "the machine web-1 was terminated")])
+
+    def test_the_termination_may_arrive_after_the_alarm(self):
+        """Mail lists the newest first, and the two emails can also arrive in the wrong order."""
+        self.snap([self.msg("2", alarm(what="machine not reporting")), self.msg("1", event(self.TERMINATED))])
+        self.assertEqual(self.said(), [("oci_alert", "the machine web-1 was terminated")])
+
+    def test_a_termination_ends_an_alarm_that_was_already_showing(self):
+        self.snap([self.msg("1", alarm(what="machine not reporting"))])
+        self.assertEqual(len(self.f.hud_items(dt.datetime.now())), 1)
+        self.snap([self.msg("2", event(self.TERMINATED))])
+        self.assertEqual(self.f.hud_items(dt.datetime.now()), [])
+
+    def test_a_new_machine_with_the_same_name_still_raises_alarms(self):
+        self.snap([self.msg("1", event(self.TERMINATED))])
+        self.snap([self.msg("2", alarm(what="machine not reporting", ocid="ocid1.instance.oc1.iad.rebuilt"))])
+        self.assertEqual(self.said()[-1], ("oci_alert_urgent", "the machine web-1 has stopped reporting"))
+
+    def test_a_termination_read_before_this_version_still_counts(self):
+        """The email was read (and its id remembered) before terminated machines were tracked."""
+        gone = self.msg("1", event(self.TERMINATED))
+        self.f.state["seen"] = {"1": {"at": dt.datetime.now().timestamp(), "source": "Oracle Cloud", "subject": "x"}}
+        self.snap([gone, self.msg("2", alarm(what="machine not reporting"))])
+        self.assertEqual(self.said(), [])
+
+    def test_a_machine_that_only_stopped_still_raises_the_alarm(self):
+        self.snap([self.msg("1", event("com.oraclecloud.computeapi.instanceaction.end",
+                                       details={"instanceActionType": "STOP"}))])
+        self.snap([self.msg("2", alarm(what="machine not reporting"))])
+        self.assertEqual(self.said(), [("oci_alert_urgent", "the machine web-1 has stopped reporting")])
 
     def test_a_firing_alarm_stays_in_the_briefing_until_it_clears(self):
         self.snap([self.msg("1", alarm())])

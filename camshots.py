@@ -96,10 +96,12 @@ def pick(images: List[bytes]) -> Optional[bytes]:
 
 class SnapshotRequest:
     """What one request keeps and when it stops listening: every picture that arrives
-    after asking, for `wait_s`; longer (up to `timeout_s`) only while none has arrived."""
+    after asking, for `wait_s`; longer (up to `timeout_s`) only while none has arrived.
+    early() offers the best one so far after `early_s`, for an alert that is waiting to be spoken."""
 
-    def __init__(self, wait_s: float = 6.0, timeout_s: float = 12.0):
+    def __init__(self, wait_s: float = 6.0, timeout_s: float = 12.0, early_s: float = 2.0):
         self.wait_s, self.timeout_s = float(wait_s), max(float(timeout_s), float(wait_s))
+        self.early_s, self.offered = float(early_s), False
         self.asked_at: Optional[float] = None
         self.images: List[bytes] = []
 
@@ -113,6 +115,18 @@ class SnapshotRequest:
         if image:
             self.images.append(image)
 
+    def early(self, now: float) -> Optional[bytes]:
+        """Once: the best picture so far, after `early_s` or as soon as one is larger than HomeKit's
+        (those can be from a cache, so a larger one is the answer to our own request)."""
+        if self.offered or not self.images:
+            return None
+        best = pick(self.images)
+        width, height = jpeg_size(best)
+        if width * height <= 1280 * 720 and now - self.asked_at < self.early_s:
+            return None
+        self.offered = True
+        return best
+
     def done(self, now: float) -> bool:
         if self.asked_at is None:
             return False
@@ -123,8 +137,10 @@ class SnapshotRequest:
         return pick(self.images)
 
 
-def fetch_snapshot(mcfg: dict, topic: str, wait_s: float = 6.0, timeout_s: float = 12.0) -> Optional[bytes]:
-    """Ask the bridge for a picture on `topic` and return the JPEG, or None.
+def fetch_snapshot(mcfg: dict, topic: str, wait_s: float = 6.0, timeout_s: float = 12.0,
+                   early: Optional[Callable[[bytes], None]] = None) -> Optional[bytes]:
+    """Ask the bridge for a picture on `topic` and return the JPEG, or None. `early` is
+    called once with the best picture so far after about two seconds.
     Blocking (a short-lived connection of its own): call it from a thread."""
     import paho.mqtt.client as mqtt
 
@@ -159,6 +175,9 @@ def fetch_snapshot(mcfg: dict, topic: str, wait_s: float = 6.0, timeout_s: float
         c.publish(topic + "/set", "true")
         while not req.done(time.monotonic()):
             time.sleep(0.1)
+            first = req.early(time.monotonic()) if early else None
+            if first:
+                early(first)
         return req.result()
     finally:
         c.disconnect()
@@ -201,7 +220,7 @@ class CameraShots:
                      for mac, name in ((mcfg.get("unifi") or {}).get("camera_macs") or {}).items()}
         wait, width, quality = float(scfg.get("wait_seconds", 6)), int(scfg.get("max_width", 1600)), \
             int(scfg.get("quality", 55))
-        self.fetch = fetch or (lambda topic: fetch_snapshot(mcfg, topic, wait, wait * 2))
+        self.fetch = fetch or (lambda topic, early=None: fetch_snapshot(mcfg, topic, wait, wait * 2, early))
         self.shrink = shrink or (lambda image, path: globals()["shrink"](image, path, width, quality))
         self.clock = clock
         self.dir = Path(directory) if directory else DIR
@@ -249,21 +268,43 @@ class CameraShots:
         return None
 
     # --- taking one --------------------------------------------------------------
-    def request(self, ev: dict, rule: Optional[dict] = None) -> None:
-        """Take a picture in the background (from the event loop)."""
-        task = asyncio.ensure_future(self.capture(ev, rule))
+    def request(self, ev: dict, rule: Optional[dict] = None, look: bool = False) -> Optional[asyncio.Future]:
+        """Take a picture in the background (from the event loop). With `look`, returns a future
+        with the picture (small, as JPEG bytes) for an alert that is about to be spoken: early,
+        before the display gets the best one; None when there is no picture."""
+        picture = asyncio.get_running_loop().create_future() if look else None
+        task = asyncio.ensure_future(self.capture(ev, rule, picture))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
+        return picture
 
-    async def capture(self, ev: dict, rule: Optional[dict] = None) -> Optional[dict]:
+    async def capture(self, ev: dict, rule: Optional[dict] = None,
+                      picture: Optional[asyncio.Future] = None) -> Optional[dict]:
         """Take, keep and publish one picture for this event. Never raises."""
         try:
-            return await self._capture(ev, rule)
+            return await self._capture(ev, rule, picture)
         except Exception as e:
             log.warning("camera picture failed: %s", e)
             return None
+        finally:
+            self._offer(picture, None)
 
-    async def _capture(self, ev: dict, rule: Optional[dict]) -> Optional[dict]:
+    @staticmethod
+    def _offer(picture: Optional[asyncio.Future], data: Optional[bytes]) -> None:
+        if picture is not None and not picture.done():
+            picture.set_result(data)
+
+    def _small(self, image: bytes, mac: str) -> bytes:
+        """The picture at the size that is kept, without keeping it."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        path = self.dir / ("look-%s.jpg" % mac)
+        try:
+            self.shrink(image, path)
+            return path.read_bytes()
+        finally:
+            path.unlink(missing_ok=True)
+
+    async def _capture(self, ev: dict, rule: Optional[dict], picture: Optional[asyncio.Future]) -> Optional[dict]:
         if not self.wants(ev, rule):
             return None
         camera = ev.get("camera_name") or "Camera"
@@ -279,8 +320,16 @@ class CameraShots:
             return None
         self.busy.add(mac)
         tmp = self.dir / ("incoming-%s.jpg" % mac)
+        loop = asyncio.get_running_loop()
+
+        def early(image: bytes) -> None:                      # called in the thread that listens for pictures
+            try:
+                loop.call_soon_threadsafe(self._offer, picture, self._small(image, mac))
+            except Exception as e:
+                log.warning("no early picture from the %s camera: %s", camera, e)
         try:
-            image = await asyncio.to_thread(self.fetch, self.topic.replace("{mac}", mac))
+            image = await asyncio.to_thread(self.fetch, self.topic.replace("{mac}", mac),
+                                            early if picture is not None else None)
             if not image or not jpeg_size(image):
                 log.info("no picture from the %s camera", camera)
                 return None
@@ -301,6 +350,7 @@ class CameraShots:
                     "at": now, "until": now + self.keep_s, "time": when.strftime("%-I:%M %p"),
                     "types": sorted(self.types & set(ev.get("types") or []))}
             tmp.replace(self.dir / (shot["id"] + ".jpg"))
+            self._offer(picture, (self.dir / (shot["id"] + ".jpg")).read_bytes())
             self.shots.append(shot)
             self.last[mac] = now
             self._save()

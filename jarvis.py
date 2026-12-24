@@ -1676,13 +1676,14 @@ WAKE_WORDS = re.compile(r"(?:\b(?:hey|ok|okay)[\s,]+)?\b[sc][iye]+[-.]?r+(?:[iy]
 
 
 # The same words however they are written: accents, letters of other alphabets, invisible characters, gaps between the letters.
-SOUNDS = str.maketrans("аеиклорсхяіїѕјαεικλορσςη", "aeiklorsxaiisjaeiklorssi")
+SOUNDS = str.maketrans("аеиклорсхяіїѕјαεικλορσςηıɪłɑꜱʀ", "aeiklorsxaiisjaeiklorssiiilasr")
 GAP = r"[\W_]*"
 # One gap alone in "Yes, sir. I ..." or "Alex, a friend" is ordinary English.
 HIDDEN = re.compile("(?<![a-z])(?:%s)(?![a-z])" % "|".join((
     "(?:(?:hey|ok|okay)" + GAP + r")?(?!si+r+[\W_]*\s[\W_]*i)" + GAP.join(("s", "i+", "r+", "i+")),
-    "(?:hey|ok|okay)" + GAP + GAP.join("google"),
-    r"(?!al[ei](?:x|c?ks)[\W_]*\s[\W_]*a)" + GAP.join(("a", "l", "[ei]", "(?:x|c?k" + GAP + "s)", "a")))))
+    "(?:hey|hay|hei|hi|ok|okay|okey)" + GAP + GAP.join(("g", "o+", "o*", "g+", "[aeou]?", "l+", "e?")),
+    "(?:hey|hay|hei|hi|ok|okay|okey)" + GAP + "(?:s[iyeu]|c[iye])[iye]*r+(?:[iy]e?|ee|ey)",
+    r"(?!al[ei](?:x|c?ks)[\W_]*\s[\W_]*a)" + GAP.join(("[ae]", "l+", "[ei]", "(?:x+|c?k" + GAP + "s)", "a")))))
 
 
 def as_heard(text: str) -> str:

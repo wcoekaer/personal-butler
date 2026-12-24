@@ -45,6 +45,10 @@ def state_text(status: dict, locked_down: bool = False) -> str:
         out.append("alarm: %s, %s, %s" % (x.get("what"), x.get("device"), x.get("at")))
     if sec.get("safety"):
         out.append("safety sensors that report trouble: " + ", ".join(sec["safety"][:4]))
+    lamps = status.get("lights") or {}
+    if lamps:
+        out.append("lights: unknown, the light controller does not answer" if not lamps.get("known") else "lights on: " + (
+            ", ".join("%s (%s)" % (x["room"], ", ".join(x["lights"])) for x in lamps["on"])[:600] or "none"))
     if e.get("soc") is not None:
         out.append("home battery %s%%, solar %s kW, house %s kW" % (e["soc"], e.get("solar_kw"), e.get("house_kw")))
     now = w.get("now") or {}

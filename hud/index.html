@@ -1012,6 +1012,9 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
     (sec.locks || []).forEach(function (l) { pl += row(l.name, l.state, l.state === "locked" ? "ok-text" : "warn-text"); if (l.state !== "locked" && !plvl) plvl = "warn"; });
     var op = sec.open || [];
     if (op.length) pl += row("Open (" + op.length + ")", op.slice(0, 3).join(", ") + (op.length > 3 ? " +" + (op.length - 3) : ""), "warn-text");
+    var lit = s.lights || {}, lr = (lit.on || []).map(function (x) { return x.room; });
+    if (lit.total && !lit.known) pl += row("Lights", "no answer", "warn-text");
+    else if (lit.total) pl += row("Lights on", lr.length ? lr.slice(0, 3).join(", ") + (lr.length > 3 ? " +" + (lr.length - 3) : "") : "none");
     if (sec.devices_offline && !/^0 of /.test(sec.devices_offline)) pl += row("Devices offline", sec.devices_offline);
     if (sec.raid) pl += row("Recorder RAID", "rebuild " + sec.raid.progress + "% · " + sec.raid.eta_h + " h", "warn-text");
     if ((sec.cameras_offline || []).length) { pl += row("Cameras offline", sec.cameras_offline.join(", "), "warn-text"); if (!plvl) plvl = "warn"; }

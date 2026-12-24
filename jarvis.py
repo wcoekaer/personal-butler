@@ -41,6 +41,7 @@ import yaml
 import feeds as feedmod
 import outside  # noqa: F401 -- registers the extra outside-world feeds
 import world  # noqa: F401 -- registers the world/national feeds
+import lutron  # noqa: F401 -- registers the Lutron lights feed
 import protect_nvr  # noqa: F401 -- registers the separate-NVR Protect feed
 import scanner as scannermod
 import vehicles as vehmod
@@ -1382,6 +1383,8 @@ def render_prompt(template: str, now: dt.datetime, cfg: dict, facts=None) -> str
         home = (home + "\n" if home else "") + "\n".join(VEHICLES.lines())
     if "protect_nvr" in FEEDS:
         home = (home + "\n" if home else "") + "\n".join(FEEDS["protect_nvr"].lines(now))
+    if "lutron" in FEEDS and FEEDS["lutron"].lines(now):
+        home = (home + "\n" if home else "") + "\n".join(FEEDS["lutron"].lines(now))
     overnight, energy = "", ""
     if MQTT and MQTT.unifi:
         ov = cfg.get("overnight") or {}
@@ -3249,22 +3252,32 @@ async def scheduler(cfg: dict) -> None:
         # At boot the LaunchDaemon can start before the network is up, and the
         # HomeKit accessory needs it (local address, mDNS). Keep retrying in the
         # background instead of giving up after one attempt.
-        async def homekit_with_retry() -> None:
+        async def homekit_with_retry(start, what) -> None:
             delay = 10
             while True:
                 try:
-                    await start_homekit(cfg)
+                    await start()
                     return
                 except OSError as e:
-                    log.warning("HomeKit accessory not started yet (%s); retrying in %ds", e, delay)
+                    log.warning("%s not started yet (%s); retrying in %ds", what, e, delay)
                 except Exception:
-                    log.exception("HomeKit accessory failed to start; retrying in %ds", delay)
+                    log.exception("%s failed to start; retrying in %ds", what, delay)
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 300)
 
-        hk_task = asyncio.create_task(homekit_with_retry())
-        hk_task.add_done_callback(lambda t: t.cancelled() or t.exception() and
-                                  log.error("HomeKit accessory stopped: %r", t.exception()))
+        starts = [(lambda: start_homekit(cfg), "HomeKit accessory")]
+        if (cfg["homekit"].get("garage_door") or {}).get("enabled"):
+            import garage
+            missing = garage.problem(cfg, FEEDS)
+            if missing:
+                log.warning("the garage door is not in Apple Home: %s", missing)
+            else:
+                state_dir = Path(os.path.expanduser("~/Library/Application Support/jarvis"))
+                starts.append((lambda: garage.serve(cfg, FEEDS, state_dir), "garage door accessory"))
+        for start, what in starts:
+            hk_task = asyncio.create_task(homekit_with_retry(start, what))
+            hk_task.add_done_callback(lambda t, what=what: t.cancelled() or t.exception() and
+                                      log.error("%s stopped: %r", what, t.exception()))
     maintenance_task = asyncio.create_task(maintenance(cfg, alerter))
     maintenance_task.add_done_callback(lambda t: t.cancelled() or t.exception() and
                                         log.error('maintenance stopped: %r', t.exception()))

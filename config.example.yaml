@@ -351,6 +351,15 @@ feeds:
     poll_seconds: 60
     offline_minutes: 5         # announce a camera/sensor/light disconnected this long
     readings: true             # sensor temperature/humidity -> /unifi/protect/<MAC>/... for mqtt.topics specs
+  # lutron:                    # Lutron RadioRA 2: which lights are on (LUTRON_USERNAME, LUTRON_PASSWORD); it only reads
+  #   host: 192.168.1.30         # the main repeater
+  #   poll_seconds: 120          # changes arrive by themselves; this is the check on them
+  #   ignore: ["Shed/Charger*", "Attic/Plug*"]   # "Room/Name" of outputs that are not lights
+  #   left_on:                   # the evening update mentions these when they have been on for `hours`
+  #     areas: [Garage, Front Door, Landscape, "* Porch"]
+  #     hours: 5
+  #     from: "20:45"
+  #     to: "21:30"
   rain_nowcast:                # OpenWeather One Call minute-by-minute rain (OPENWEATHER_API_KEY)
     poll_seconds: 600          # ~144 calls/day; keep the OpenWeather daily limit at 1,000
     lead_minutes: 30           # announce rain due within this many minutes
@@ -583,6 +592,15 @@ homekit:
     - "One moment, sir. Gathering the latest."
     - "Right away. Let me see what's new."
     - "Certainly. Bringing you up to date."
+  # The garage in Apple Home, moved by a Lutron relay on the opener's button. Needs feeds.lutron. With an entry sensor on
+  # the door (feeds.protect_nvr) it is a real garage door; without `sensor` it is one button (README, section 7).
+  # garage_door:
+  #   enabled: true
+  #   name: Garage Door
+  #   output: Garage/Garage Door   # "Room/Name" of the relay, as the repeater lists it
+  #   sensor: Garage Door Entry    # the sensor's name on the Protect recorder; leave it out for a button
+  #   travel_seconds: 25           # how long the door takes; a second press is refused meanwhile
+  #   port: 51827
 
 # Lockdown: "Hey Siri, turn on Hearth Lockdown" locks every lock in Apple Home (never unlocks), checks the sensors
 # and watches until it is turned off. Needs the JarvisHome bridge app (README, section 7).
@@ -1254,7 +1272,8 @@ segments:
       (solar produced, what the house used, and where the Powerpack stands;
       compare with yesterday if available, and say if the figures only cover
       part of the day), tomorrow's forecast, tomorrow's first meeting, the
-      vehicle's charge level, and a calm wind-down sign-off wishing a good night.
+      vehicle's charge level, any outdoor or garage lights the home status lists as
+      probably left on, and a calm wind-down sign-off wishing a good night.
 default_segment: |
   Nothing extra unless something notable has happened.
 

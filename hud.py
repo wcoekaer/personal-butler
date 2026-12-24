@@ -100,6 +100,11 @@ def first(r: Dict[str, list], label: str):
     return v[0][1] if v else None
 
 
+def lights(j, now: dt.datetime) -> dict:
+    feed = (getattr(j, "FEEDS", {}) or {}).get("lutron")
+    return feed.status(now) if feed is not None else {}
+
+
 def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
     now = now or dt.datetime.now()
     r = _safe(lambda: readings(j, now), {})
@@ -328,6 +333,7 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
             out["safety"].append(name)
         return out
     s["security"] = _safe(security, {})
+    s["lights"] = _safe(lambda: lights(j, now), {})
 
     # --- indoor air ---------------------------------------------------------------
     def indoor():

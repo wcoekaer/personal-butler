@@ -112,6 +112,7 @@ a file. `.env.example` lists them all.
 | `ECOFLOW_ACCESS_KEY`, `ECOFLOW_SECRET_KEY` | EcoFlow Developer API (`feeds.ecoflow`) |
 | `FIRMS_MAP_KEY` | NASA FIRMS satellite fire detections (`feeds.satellite_fires`; free key by email) |
 | `PROTECT_NVR_API_KEY` | UniFi Protect Integration API key of a separate NVR (`feeds.protect_nvr`; the NVR's UniFi OS: Settings > Control Plane > Integrations) |
+| `LUTRON_USERNAME`, `LUTRON_PASSWORD` | Telnet login of a Lutron RadioRA 2 main repeater (`feeds.lutron`) |
 | `UNIFI_HOST`, `UNIFI_USERNAME`, `UNIFI_PASSWORD` | the UniFi gateway, for the network display (`netwatch`; a local account with the least access that works, see section 10) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | emailing the briefing audio (`email_reports`; e.g. an iCloud app-specific password) |
 | `CLICKSEND_USERNAME`, `CLICKSEND_API_KEY` | texting alerts by SMS (`sms`; ClickSend Dashboard > Developers > API credentials) |
@@ -139,7 +140,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `scanner` | RF scanner box: Remote ID and RF drone detections (range, own-drone and vendor filters) |
 | `watchdog` | data sources that should keep reporting, and how long "quiet" is for each |
 | `vehicles` | Tesla checks: software update ready, tire pressure below recommended |
-| `homekit` | the Siri accessory: switches, setup code, acknowledgements, quiet mode |
+| `homekit` | the Siri accessory: switches, setup code, acknowledgements, quiet mode; `garage_door` |
 | `email_reports` | email a briefing's audio (`to`, `broadcasts`, `format`) after it plays |
 | `infrastructure` | daily patch check of your servers over SSH, mailed each morning and shown on the HUD; with `update.enabled`, then cleans up and updates them (packages and Ksplice, never a reboot) and mails what was done (section 5) |
 | `sms` | text alerts by SMS through ClickSend (`to`, filters, cost guards; section 6) |
@@ -174,6 +175,7 @@ Prompt placeholders: `{assistant_name} {date} {time} {weekday} {part_of_day} {lo
 | **Wildfires** | `feeds.wildfires` | NIFC WFIGS current incidents (public ArcGIS, includes CAL FIRE incidents). CAL FIRE's own API blocks automated clients. |
 | **IQAir** | `feeds.outdoor_air` | free Community plan: 10,000 calls/month; polled every 30 min (~1,450/month); credited as IQAir when spoken |
 | **UniFi Protect NVR** (separate console) | `feeds.protect_nvr` | The NVR's own Integration API (`PROTECT_NVR_API_KEY`, GET only, every minute): its cameras, sensors and lights. One disconnected for `offline_minutes` is announced (daytime rules) and listed in briefings and on the HUD with low sensor batteries. Sensor temperature/humidity are handed to the MQTT state as `/unifi/protect/<MAC>/temperature` and `/humidity`, so `mqtt.topics` specs and their alert ranges work for sensors on the NVR (`readings: false` turns that off) |
+| **Lutron RadioRA 2** lights | `feeds.lutron` | The main repeater on your own network: its layout over HTTP and its text protocol over Telnet. Which lights are on, live; ask "what lights are on?", see the rooms on the display, and hear in the evening update about outdoor or garage lights that have been on since the afternoon (`left_on`). It only reads: relays are never counted as lights, and `ignore` leaves out other outputs, such as inverter switches |
 | **OpenWeather** | `feeds.rain_nowcast` | One Call minute-by-minute precipitation: "rain in about 20 minutes" (`lead_minutes`, `threshold_mm_per_hour`); ~144 calls/day. The `rain-soon` rule speaks 07:00–21:00 only; overnight rain stays in the briefing and on the HUD |
 | **EcoFlow power station** | `feeds.ecoflow` | EcoFlow Developer API (signed requests): charge, AC in/out, solar, extra batteries, fault codes. Announces AC input lost/restored, a new fault code (once per code; a code that drops in and out of the API doesn't re-alert), and charge crossing `thresholds`. `acknowledged_faults` (field: code) hides a checked, latched code. |
 | **NASA FIRMS** | `feeds.satellite_fires` | VIIRS (NOAA-20/21) and MODIS fire detections in a box around home; US data arrives within minutes of a satellite pass. New detections within `alert_miles` are announced, one per area per 12 h; within `watch_miles` they're in briefings and on the HUD. Free key: 5,000 requests/10 min. |
@@ -548,6 +550,26 @@ last hour's average house load, to 20% and to empty, ignoring further solar.
 It can only make the house tighter. The bridge app takes one order, "secure"; there is none to unlock or to open, so
 nobody on your MQTT broker can use it for that. Ending the lockdown unlocks nothing. Locks can always be opened by hand from the
 inside. The order needs the JarvisHome bridge below, built with this version.
+
+### A garage door
+
+`homekit.garage_door` (`garage.py`) puts a garage door in Apple Home that opens and closes, for an opener whose button is wired to a
+pulsed relay of a Lutron RadioRA 2 repeater. It is an accessory of its own: Home app → Add Accessory → More options → **Garage Door**;
+its setup code is in the log at the first start. As a garage door, not a switch, it asks for an unlocked phone before it opens.
+
+An opener has one button, and the same press opens a closed door and closes an open one. So this door needs an entry sensor on it (on a
+UniFi Protect recorder, `feeds.protect_nvr`), and it moves only when that sensor is certain:
+
+- the sensor is read again just before every press, and a door that is already where you want it is left alone, so Lockdown can ask it to
+  close at any time;
+- when the sensor is away, or has never reported a change, Apple Home shows "No Response" and nothing is pressed;
+- while the door moves (`travel_seconds`), a second press is refused;
+- a door that did not arrive shows where the sensor says it is, and the log says so.
+
+Without a sensor, leave `sensor` out: you get **Garage Button** instead, which only needs `feeds.lutron`. It presses the opener's button once
+and says nothing about where the door is. In Apple Home it is a lock, because locks ask for an unlocked phone: "unlock" presses,
+and it locks itself again three seconds later. "Lock" does nothing, so Lockdown can't move the door with it. "Locked" says nothing about the garage;
+leave the button out of the lock list with `exclude: [Garage Button]` on the lock line in `mqtt.topics`.
 
 ### Your coding agents
 

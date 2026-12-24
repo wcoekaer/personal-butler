@@ -735,6 +735,37 @@ alerts:
     hours: {from: "07:00", to: "22:00"}
     messages:
       - "A notice from the county, sir: {subject}. {detail}"
+  # identity guard (feeds.identity); kinds: identity_dns, identity_registration, identity_certificate, identity_lookalike, identity_breach
+  - name: identity-dns
+    kind: identity_dns
+    cooldown_minutes: 60
+    hours: {from: "07:00", to: "21:00"}
+    messages:
+      - "Something you ought to look at, sir. {detail} If that was not you, I would check it today."
+  - name: identity-registration
+    kind: identity_registration
+    cooldown_minutes: 720
+    hours: {from: "07:00", to: "21:00"}
+    messages:
+      - "A note about one of your domains, sir. {detail}"
+  - name: identity-certificate
+    kind: identity_certificate
+    cooldown_minutes: 60
+    hours: {from: "07:00", to: "21:00"}
+    messages:
+      - "A new certificate, sir. {detail} If you did not just set that up, it deserves a look."
+  - name: identity-lookalike
+    kind: identity_lookalike
+    cooldown_minutes: 720
+    hours: {from: "08:00", to: "21:00"}
+    messages:
+      - "A lookalike has appeared, sir. {detail}"
+  - name: identity-breach
+    kind: identity_breach
+    cooldown_minutes: 720
+    hours: {from: "08:00", to: "21:00"}
+    messages:
+      - "Unwelcome news, sir. {detail}"
   - name: package-today
     kind: package_today
     cooldown_minutes: 180

@@ -12,12 +12,13 @@ NOW = dt.datetime(2026, 6, 10, 14, 0)          # a Wednesday
 HOUSE = {"soc": 80, "solar_kw": 0, "house_kw": 1, "rain": "", "phones_home": True}
 
 
-def reading(at, odo, soc=70, shift="P", locked=True, user=False, state="Disconnected", kw=0, range_=200, **open_):
+def reading(at, odo, soc=70, shift="P", locked=True, user=False, state="Disconnected", kw=0, range_=200, amps=48, **open_):
     ms = at.timestamp() * 1000
     return {TOPIC: (json.dumps({"response": {
         "vehicle_state": dict({"timestamp": ms, "odometer": odo, "locked": locked, "is_user_present": user}, **open_),
         "charge_state": {"timestamp": ms, "battery_level": soc, "battery_range": range_, "charging_state": state,
-                         "charge_limit_soc": 80, "charger_power": kw, "charge_energy_added": 12.5},
+                         "charge_limit_soc": 80, "charger_power": kw, "charge_energy_added": 12.5, "charge_current_request": amps,
+                         "charge_current_request_max": 48},
         "drive_state": {"timestamp": ms, "shift_state": shift, "speed": 30 if shift == "D" else 0}}}), at)}
 
 

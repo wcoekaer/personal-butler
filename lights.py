@@ -58,7 +58,11 @@ class Lights:
     # --- the way out -----------------------------------------------------------------------------------------
     async def alarm(self, ev: dict, now: dt.datetime) -> List[str]:
         """The lights that were switched on for this event."""
-        if not self.way or not is_smoke(ev) or self.sun(now) > DARK:
+        return await self.light_way(now) if is_smoke(ev) else []
+
+    async def light_way(self, now: dt.datetime) -> List[str]:
+        """Every light of the way out to full when it is dark. They stay on."""
+        if not self.way or self.sun(now) > DARK:
             return []
         done = await asyncio.gather(*(self.put(name, 100) for name in self.way), return_exceptions=True)
         lit = [name for name, r in zip(self.way, done) if not isinstance(r, BaseException)]

@@ -5,6 +5,8 @@ doors that Apple Home can close, and shuts Pandemonium's door to the internet. T
 what is locked and what is still open. While the lockdown lasts, a door that opens, a lock that opens and a person on a
 camera take over the screens, and doors and locks are announced at any hour.
 
+With `cars.act` the cars are locked too, their windows closed and Sentry Mode turned on (carcare.py).
+
 It can only make the house tighter. The one order the Apple Home bridge knows is "secure"; there is none to unlock or
 to open, here or in the bridge. Ending the lockdown unlocks nothing: it stops the watch and opens Pandemonium's door again.
 Locks can always be opened from the inside by hand.
@@ -28,9 +30,10 @@ ORDER, RESULT = "homekit/command", "homekit/command/result"
 
 
 class Gatekeeper:
-    def __init__(self, cfg: dict, journal, publish: Callable[[str, str], bool], look: Callable[[], dict], say, show, door=None, clock=time.time):
+    def __init__(self, cfg: dict, journal, publish: Callable[[str, str], bool], look: Callable[[], dict], say, show, door=None, clock=time.time, cars=None):
         """publish(topic, payload) sends to the home broker; look() -> {"locks": [{"name", "state"}], "open": [names]};
-        say(text, tell) speaks at any hour, and with `tell` also sends a text message; show(ev, text, seconds) puts a scene on the screens; door(shut) -> bool."""
+        say(text, tell) speaks at any hour, and with `tell` also sends a text message; show(ev, text, seconds) puts a scene on the screens; door(shut) -> bool;
+        cars(on) locks the cars and returns {name: "" or why not}, and takes back what may be taken back with on=False (carcare.py)."""
         own = cfg.get("gatekeeper") or {}
         self.enabled = bool(own.get("enabled"))
         self.countdown = max(0.0, float(own.get("countdown_seconds", 10)))
@@ -38,6 +41,7 @@ class Gatekeeper:
         self.skip = [str(s) for s in own.get("skip") or []]
         self.ignore = {str(s).lower() for s in own.get("may_be_open") or []}
         self.journal, self.publish, self.look, self.say, self.show, self.door, self.clock = journal, publish, look, say, show, door, clock
+        self.cars, self.cars_task = cars, None
         self.on_change: List[Callable[[bool], None]] = []
         self.task: Optional[asyncio.Task] = None
         self.result: Optional[dict] = None
@@ -93,6 +97,8 @@ class Gatekeeper:
                 self.speaking = asyncio.ensure_future(self.say(text))
                 await asyncio.sleep(self.countdown)
             self._keep(True)
+            if self.cars:                                       # beside the rest: a car that sleeps needs a minute, and the watch starts before that
+                self.cars_task = asyncio.ensure_future(self._cars())
             sent = self.publish(ORDER, json.dumps({"do": "secure", "id": self.order, "at": self.clock(), "skip": self.skip}))
             shut = await self.door(True) if self.door else None
             until = self.clock() + self.wait
@@ -110,8 +116,23 @@ class Gatekeeper:
             log.exception("lockdown failed")
             await self.say("Something went wrong with the lockdown. Please check the doors yourself.", True)
 
+    async def _cars(self) -> None:
+        try:
+            done = await self.cars(True)
+        except Exception:
+            log.exception("the cars could not be locked")
+            done = {"the cars": "something went wrong"}
+        bad = ["%s %s not locked: %s." % (n, "are" if n == "the cars" else "is", why) for n, why in done.items() if why]
+        if done and self.on:
+            text = " ".join(bad) or "%s locked too, with Sentry Mode on." % (scenes.names(list(done)) + (" is" if len(done) == 1 else " are"))
+            await self.say(text[:1].upper() + text[1:], bool(bad))
+
     async def _lift(self, stopped: bool) -> None:
         self._keep(False)
+        if self.cars and not stopped:
+            if self.cars_task and not self.cars_task.done():
+                self.cars_task.cancel()
+            self.cars_task = asyncio.ensure_future(self.cars(False))
         opened = await self.door(False) if self.door and not stopped else None          # during the countdown nothing was shut yet
         text = "Lockdown stopped." if stopped else "Lockdown is over. I haven't unlocked anything."
         if opened is False:

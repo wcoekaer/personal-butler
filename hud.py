@@ -225,7 +225,8 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
                 out["fires"].append({"name": f["name"], "miles": f["miles"], "dir": f["dir"],
                                      "acres": f.get("acres"), "contained": f.get("contained")})
         # outside.py feeds: satellite heat, geomagnetic storm, airport programs, visible launches
-        out["notices"] = []
+        after = getattr(getattr(j, "DESK", None), "quake", None)
+        out["notices"] = after.hud_items(now.timestamp()) if after else []
         for name in ("tsunami", "breaking_news", "gdacs", "world_quakes", "cloud_status",
                      "satellite_fires", "space_weather", "airports", "launches", "mail_watch"):   # mail: firing OCI alarms
             f = feeds.get(name)

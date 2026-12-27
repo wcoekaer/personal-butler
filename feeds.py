@@ -289,9 +289,13 @@ class Earthquakes(Feed):
 
     `urgent` rules make a quake `earthquake_urgent` (an alert rule that speaks day and night):
     {magnitude, miles} within that distance of home, or {magnitude, region: California} anywhere
-    USGS places it in that state ("..., CA", "Northern California"; not Baja California)."""
+    USGS places it in that state ("..., CA", "Northern California"; not Baja California).
+
+    The list is read every `poll_seconds`. With `live` (the default) the USGS's own product feed is listened to as well: it has the first
+    automatic solution a minute or two sooner. Neither is an early warning."""
 
     name = "earthquakes"
+    LIVE = "wss://earthquake.usgs.gov/pdl/east/products/notifications/subscribe"
 
     def __init__(self, cfg, home):
         super().__init__(cfg, home)
@@ -322,28 +326,84 @@ class Earthquakes(Feed):
     async def poll(self, session) -> None:
         feed = "all_hour" if self.primed else "all_day"
         data = await self.get_json(session, "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/%s.geojson" % feed)
-        seen: Dict[str, dict] = self.state.get("seen", {})
-        for f in data.get("features", []):
+        for f in sorted(data.get("features", []), key=lambda f: (f.get("properties") or {}).get("time") or 0):       # the quake before its aftershocks
             p, g = f.get("properties") or {}, (f.get("geometry") or {}).get("coordinates") or []
-            if p.get("type") != "earthquake" or p.get("mag") is None or len(g) < 2:
-                continue
-            miles = self.distance(g[1], g[0])
-            mag = float(p["mag"])
-            urgent = self.urgent(mag, miles, p.get("place", ""))
-            if not urgent and not self.notable(mag, miles):
-                continue
-            qid = f.get("id")
-            # already announced; again only if a revised magnitude now makes it urgent
-            if qid in seen and (seen[qid].get("urgent") or not urgent):
-                continue
-            q = {"mag": round(mag, 1), "place": spoken_place(p.get("place", "")), "miles": round(miles),
-                 "dir": self.direction(g[1], g[0]), "time": p.get("time"), "felt": p.get("felt"), "urgent": urgent}
-            seen[qid] = q
-            self.emit({"kind": "earthquake_urgent" if urgent else "earthquake", "magnitude": "%.1f" % q["mag"],
-                       "distance": "%d miles" % q["miles"], "direction": q["dir"], "place": q["place"],
-                       "miles": miles, "mag": q["mag"], "device": qid})
+            if p.get("type") == "earthquake" and p.get("mag") is not None and len(g) >= 2:
+                self.evaluate(f.get("id"), float(p["mag"]), g[1], g[0], p.get("place", ""), p.get("time"), p.get("felt"))
         cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=8)).timestamp() * 1000
-        self.state["seen"] = {k: v for k, v in seen.items() if (v.get("time") or 0) >= cutoff}
+        self.state["seen"] = {k: v for k, v in self.state.get("seen", {}).items() if (v.get("time") or 0) >= cutoff}
+
+    def evaluate(self, qid: str, mag: float, lat: float, lng: float, place: str, when: Optional[float], felt=None, live: bool = False) -> bool:
+        """One quake, from the list or from the live feed. True when it was passed on."""
+        seen: Dict[str, dict] = self.state.setdefault("seen", {})
+        miles = self.distance(lat, lng)
+        urgent = self.urgent(mag, miles, place)
+        if qid not in seen:                              # another network has its own id for the same quake
+            twin = next((k for k, v in seen.items() if when and abs((v.get("time") or 0) - when) < 20000 and abs(v["miles"] - miles) < 60), None)
+            if twin and live:
+                return False                             # the list says which of them is right
+            qid = twin or qid
+        if qid not in seen and not urgent and not self.notable(mag, miles):
+            return False
+        # already announced; again only if a revised magnitude now makes it urgent
+        if qid in seen and (seen[qid].get("urgent") or not urgent):
+            seen[qid].update(mag=round(mag, 1), miles=round(miles))         # corrected: quake.py looks at it again
+            return False
+        q = {"mag": round(mag, 1), "place": spoken_place(place), "miles": round(miles),
+             "dir": self.direction(lat, lng), "time": when, "felt": felt, "urgent": urgent}
+        seen[qid] = q
+        self.emit({"kind": "earthquake_urgent" if urgent else "earthquake", "magnitude": "%.1f" % q["mag"],
+                   "distance": "%d miles" % q["miles"], "direction": q["dir"], "place": q["place"],
+                   "miles": miles, "mag": q["mag"], "device": qid, "struck": (when or 0) / 1000, "advice": ""})
+        return True
+
+    def heard(self, msg: dict, now: float) -> bool:
+        """One message of the live feed; it carries every product for the whole world. True when it was passed on."""
+        product = (msg.get("notification") or {}).get("product") or {}
+        p, kind = product.get("properties") or {}, (product.get("id") or {}).get("type")
+        if kind != "origin" or product.get("status") == "DELETE" or p.get("event-type", "earthquake") != "earthquake":
+            return False
+        try:
+            when = dt.datetime.fromisoformat(p["eventtime"].replace("Z", "+00:00")).timestamp()
+            mag, lat, lng, qid = float(p["magnitude"]), float(p["latitude"]), float(p["longitude"]), p["eventsource"] + p["eventsourcecode"]
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return False                                 # no magnitude yet
+        if not -60 <= now - when <= 3600:
+            return False                                 # somebody went over an old one
+        return self.evaluate(qid, mag, lat, lng, p.get("title") or "", when * 1000, live=True)
+
+    async def listen(self) -> None:
+        """Stay on the live feed; a lost connection is opened again, ever more slowly while that fails."""
+        import aiohttp
+
+        wait, up = 5.0, False
+        while True:
+            try:
+                async with aiohttp.ClientSession(headers={"User-Agent": USER_AGENT}) as session:
+                    async with session.ws_connect(self.LIVE, heartbeat=30) as ws:
+                        if not up:
+                            log.info("earthquakes: listening to the live feed of the USGS")
+                        up, wait = True, 5.0
+                        while True:                      # the world is never quiet for this long
+                            m = await asyncio.wait_for(ws.receive(), 900)
+                            if m.type != aiohttp.WSMsgType.TEXT:
+                                break
+                            try:
+                                if self.heard(json.loads(m.data), dt.datetime.now().timestamp()):
+                                    self.save()
+                            except (ValueError, AttributeError, TypeError) as e:
+                                log.warning("earthquakes: a message could not be read (%s)", type(e).__name__)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                if up:
+                    log.warning("earthquakes: the live feed stopped (%s); trying again, and the list is read as before", type(e).__name__)
+                up = False
+            await asyncio.sleep(wait)
+            wait = min(300.0, wait * 2)
+
+    async def run(self) -> None:
+        await asyncio.gather(super().run(), *([self.listen()] if self.cfg.get("live", True) else []))
 
     def recent(self, since: dt.datetime) -> List[dict]:
         ts = since.timestamp() * 1000

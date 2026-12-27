@@ -32,8 +32,12 @@ background service and:
 - **It sees who or what is there.** "UPS is here with two boxes", a car that was never here before, a deer in the meadow. License
   plates never leave the house.
 - **Wildfire plan.** Fires, wind, air, closed roads, the house battery and which car to take, as one plan.
+- **After an earthquake.** It lights the way out, checks what stopped working, tells you what to look for, and doesn't wake you for every
+  aftershock.
 - **It knows the cars.** Every trip and charge goes into a log. It reminds you to plug in when tomorrow usually asks for more, and says so
   when a window is open and rain is coming.
+- **It takes care of the cars.** It closes their windows before the rain, locks them for the night, charges them with spare sun, warms the
+  cabin before you leave, and makes them part of a lockdown and of the wildfire plan. It can't unlock, open or start one.
 - **Lights.** They light the way out during a smoke alarm at night, and make an empty house look lived in.
 - **Takeover.** When something serious happens, every wall display cuts to the same scene while it is spoken.
 - **Special briefings.** There's a 7:00 overnight security recap, a 21:00 energy summary,
@@ -187,7 +191,7 @@ Prompt placeholders: `{assistant_name} {date} {time} {weekday} {part_of_day} {lo
 | **RF scanner box** | `scanner` | An Oracle-RF-Server scanner's own broker: `rid/drones` (Bluetooth/Wi-Fi Remote ID), `/scanner/wifi` (incl. OpenDroneID beacons), `/scanner/rf` (HackRF sweep), `drone_scan` (900 MHz). Remote ID within `max_miles` is announced and added to the radar/briefings; RF-only and Wi-Fi-signature verdicts are HUD-only. One flight is announced once across this and the airspace sensor. Your own drone (`airspace.ignore_serials`) is never shown; while it flies, RF/Wi-Fi verdicts are attributed to it. |
 | **511.org traffic** | `traffic` | Accidents and full road closures in one county (incidents API + WZDx work zones). **Limit 60 requests/hour per token**: Jarvis polls about 15/h, caps at 40/h (persisted), honors `RateLimit-Remaining`/429. Per the 511 Data Disseminator Agreement §5.b, spoken output says *"Data provided by 511.org"*; no 511 marks in naming. Responses echo the token, so URLs and bodies are never logged. |
 | **National Weather Service** | `feeds.weather_alerts` | `api.weather.gov/alerts/active?point=lat,lon`, public. Moderate+ alerts are announced; minor ones appear in briefings. The same feed carries official **non-weather emergency messages** relayed through the NWS (Evacuation Immediate, Civil Danger Warning, Shelter In Place …); the `emergency-message` rule speaks those as urgent, on every speaker, even in quiet mode. |
-| **USGS earthquakes** | `feeds.earthquakes` | real-time GeoJSON; `tiers` = (min magnitude, max miles). `urgent` rules, `{magnitude, miles}` from home or `{magnitude, region: California}` (USGS places it in the state: "…, CA" or "Northern California", not Baja California), make it `earthquake_urgent`; a quake whose magnitude USGS revises upward past an urgent rule is announced again as urgent |
+| **USGS earthquakes** | `feeds.earthquakes` | real-time GeoJSON; `tiers` = (min magnitude, max miles). `urgent` rules, `{magnitude, miles}` from home or `{magnitude, region: California}` (USGS places it in the state: "…, CA" or "Northern California", not Baja California), make it `earthquake_urgent`; a quake whose magnitude USGS revises upward past an urgent rule is announced again as urgent With `live` it also listens to the USGS product feed (a public WebSocket, no key), which has the first solution a minute or two before the list. |
 | **Wildfires** | `feeds.wildfires` | NIFC WFIGS current incidents (public ArcGIS, includes CAL FIRE incidents). CAL FIRE's own API blocks automated clients. |
 | **IQAir** | `feeds.outdoor_air` | free Community plan: 10,000 calls/month; polled every 30 min (~1,450/month); credited as IQAir when spoken |
 | **UniFi Protect NVR** (separate console) | `feeds.protect_nvr` | The NVR's own Integration API (`PROTECT_NVR_API_KEY`, GET only, every minute): its cameras, sensors and lights. One disconnected for `offline_minutes` is announced (daytime rules) and listed in briefings and on the HUD with low sensor batteries. Sensor temperature/humidity are handed to the MQTT state as `/unifi/protect/<MAC>/temperature` and `/humidity`, so `mqtt.topics` specs and their alert ranges work for sensors on the NVR (`readings: false` turns that off) |
@@ -416,12 +420,14 @@ cut into a briefing: playback is serialized. Every spoken alert is logged to
 | `breaking_news` | news triage | `{summary} {sources} {score}` |
 | `travel_advisory` | State Department | `{country} {level} {text}` |
 | `cloud_outage` | cloud status pages | `{provider} {title}` |
-| `earthquake`, `earthquake_urgent` | USGS | `{magnitude} {distance} {direction} {place}` |
+| `earthquake`, `earthquake_urgent` | USGS | `{magnitude} {distance} {direction} {place} {advice}` |
+| `quake_check`, `quake_plan` | the house after an earthquake (below) | `{text}` |
 | `wildfire` | NIFC | `{fire} {distance} {direction} {acres} {county}` |
 | `wildfire_plan` | the wildfire plan (below) | `{text}` |
 | `delivery`, `unknown_car` | what a camera saw (below) | `{company} {looks} {camera} {text}` |
 | `wildlife`, `predator` | what a camera saw | `{animal} {camera} {text}` |
 | `car_charge`, `car_open`, `car_house`, `car_sun`, `car_moving` | the cars (below) | `{vehicle} {text}` |
+| `car_done`, `car_fire` | what Jarvis did to a car (below) | `{vehicle} {text}` |
 | `unusual` | what is normal (below) | `{camera} {text}` |
 | `air_quality` | IQAir | `{aqi} {band} {pollutant}` |
 | `flight_restriction` | airspace server | `{restriction} {where} {until}` |
@@ -514,8 +520,8 @@ in a garage or called inverter, charger, plug or outlet, are refused in the code
 
 ### The cars
 
-With `cars.enabled`, Jarvis reads the Tesla data that is already on the broker (`cars.py`, topics `teslaapi/vehicle_data_*`). It only reads:
-nothing is ever sent to a car.
+With `cars.enabled`, Jarvis reads the Tesla data that is already on the broker (`cars.py`, topics `teslaapi/vehicle_data_*`). This
+part only reads; what Jarvis does to a car is the next one.
 
 - **Log:** every trip (times, miles, battery used) and every charge goes into the timeline. Ask "how far did I drive yesterday?"; the
   weekly recap has the totals. The data has no position, so the log doesn't say where a car went.
@@ -527,6 +533,29 @@ nothing is ever sent to a car.
   learns each car's rhythm for a week; until then a car that is out of sight is "unknown", not "away". The wildfire plan uses it too: it doesn't send you to a car that isn't
   there without saying so. With a car on the road, the house counts as empty after four minutes instead of fifteen.
 
+### What it does to a car
+
+With `cars.act` (`carcare.py`), for the cars you name, it mends some things instead of only saying them:
+
+| When | What it does | Says so |
+|---|---|---|
+| a window is open, and it rains or will within the hour (at your house) | closes the windows, also of a car that sleeps | yes |
+| from `night` (22:00) to `night_until`, five minutes after it was last seen open | locks it and closes the windows, at most three times a night, unless the car is known to be away | in the log only |
+| parked unlocked away from home for half an hour | locks it | yes |
+| it charges while the house battery is low | pauses, and goes on when the house has recovered; never below `keep_percent` or what tomorrow usually asks | yes |
+| the house battery is full, there is sun to spare, and it is plugged in but not charging | charges with what is left over, follows the sun, and puts the current back | in the log only |
+| 40 minutes before the day's first appointment **that has a place**, or 15 before the usual time to leave (after two weeks of log) | warms or cools the cabin when it is below `cold_f` or above `hot_f`; off again when nobody leaves | yes |
+| a major earthquake (`quake`, below), while it charges at home | pauses for a day, to spare the house battery; never below `keep_percent` | yes |
+| a wildfire is near (`ready` or `go` in the plan below) | charges the plan's car to 100% if it is plugged in, puts `wildfire.go_to` on its screen, and puts the limit back when the fire is over (six hours at the earliest) | yes, urgent |
+| lockdown (section 7) | locks, closes the windows, turns Sentry Mode on; off again afterward only where it turned it on | yes |
+
+What fails is said the old way, as a reminder. "Says so" follows the alert rules `car_done` and `car_fire`; everything is in the timeline.
+
+**What it can't do.** Every order goes through a small gate on the host that has the Tesla login ([tools/car-gate](tools/car-gate/README.md)). The
+gate has no order to unlock, open or start a car, or to open a trunk. It reads the car again before each order and refuses while it is driving, while
+somebody is in it, and, for windows, while Dog or Camp Mode is on. A trunk or a door that is open stays open: Jarvis can only tell you. The login
+and the signing key never reach the Mac. `cars.act.enabled: false` turns all of it off.
+
 ### Wildfire plan
 
 "What's the wildfire plan?" (`./jarvis ask` has no live feeds; use the question address, the console or the Siri switch) gets one plan
@@ -536,6 +565,23 @@ battery, and which car to take by its range. Code makes it from readings, no mod
 It speaks up by itself (`wildfire_plan`) when a fire is within `ready_miles` (twice that with the wind toward the house), and when an
 alert of the last twelve hours is about an evacuation. It doesn't know your evacuation zone and never says that it is safe to stay: the
 county decides.
+
+### After an earthquake
+
+With `quake` (`quake.py`), for an earthquake that was strong *at your house*. `strong` and `major` are pairs of magnitude and miles, because a 5 nearby shakes a house more
+than a 6 far away.
+
+| | What it does |
+|---|---|
+| strong | adds to the alert to expect aftershocks; when it is dark and somebody may be home, turns on the lights of `lights.way_out` and leaves them on; a minute later says and texts what is wrong in the house, and after half an hour what is new since then |
+| major | also puts a plan on every display for half an hour (gas, water, what is broken, closed roads, tsunami notices), keeps what to look for in the hazard panel for a day, and stops the cars from charging at home for a day (`cars.act`) |
+| for a day after | quakes below `aftershock_magnitude` are only written down |
+
+The check covers leak, smoke and carbon monoxide alarms, cameras, the internet and its lines, data that stopped, and the house battery. It compares with how things were before the
+quake, so a camera that has been offline for a week isn't news. What can't be read is said to be unknown. It opens, unlocks and shuts off nothing.
+
+**It is no early warning.** The USGS has a quake one and a half to three and a half minutes after it struck. The seconds of warning that phones get come from ShakeAlert, whose messages go only to
+partners with a license; use the MyShake app for that. While the internet is down, Jarvis hears of no quake at all.
 
 ### Takeover: every screen shows the same scene
 
@@ -660,7 +706,8 @@ last hour's average house load, to 20% and to empty, ignoring further solar.
 2. It locks every lock in Apple Home and closes every garage door that Apple Home can close, and shuts Pandemonium's door to the
    internet when that is set up. A plain relay switch on a garage door is not touched: it can't tell open from closed.
 3. It reads the sensors, and says and texts what is locked and what is still open. It goes by the sensors, not by what it ordered.
-4. Until you turn it off: a door that opens, a lock that opens or a person on a camera takes over the screens, and doors and locks are
+4. With `cars.act`, the cars are locked too, their windows closed and Sentry Mode turned on. That can take a minute, so it is said by itself.
+5. Until you turn it off: a door that opens, a lock that opens or a person on a camera takes over the screens, and doors and locks are
    announced at any hour.
 
 It can only make the house tighter. The bridge app takes one order, "secure"; there is none to unlock or to open, so
@@ -1165,7 +1212,7 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
 - **Sight** (`sight`, off unless enabled): one picture per look goes to your LLM provider, only from the cameras you name, with license
   plates and other text blacked out on the Mac first; it asks the provider not to store it. Jarvis keeps the description, not the picture.
 - **Cars** (`cars`, off unless enabled): trips and charges are in the journal on the Mac, without places. They reach your LLM provider
-  when you ask about them, and in the weekly recap.
+  when you ask about them, and in the weekly recap. With `cars.act`, orders go to the car through Tesla. The gate never asks where a car is.
 - **Presence** (`presence`, off unless enabled): when somebody came home or left is in the journal on the Mac. It is not on the displays or
   their remote pages. The summary for coming home is worded by your LLM provider from the events in between.
 - **Questions** (`ask`): the timeline of the time you ask about goes to your LLM provider with the question: camera

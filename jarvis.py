@@ -2348,6 +2348,9 @@ class Alerter:
                     TAP.add("hold", "lockdown breach", broken["text"], "said less than two minutes ago")
                 continue
             sight = self.desk.notice(ev, now) if self.desk else None      # what the picture shows, once it is known
+            if ev.get("hold"):                          # an aftershock (quake.py): written down, not said
+                TAP.add("hold", ev["kind"], judgment.describe(ev), ev["hold"])
+                continue
             reasons = []
             for rule in self.rules:
                 why = self.mismatch(rule, ev, now)

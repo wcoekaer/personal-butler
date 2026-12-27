@@ -1,5 +1,6 @@
 import asyncio
 import tempfile
+import datetime as dt
 import time
 import unittest
 from pathlib import Path
@@ -60,6 +61,31 @@ class EarthquakeTests(unittest.TestCase):
                          [("earthquake", "3.8"), ("earthquake_urgent", "4.1")])
         self.assertEqual(self.poll(quake("h", 4.1, 37.1, -122.1, "3 km W of Example Town, CA")),
                          [("earthquake", "3.8"), ("earthquake_urgent", "4.1")])      # once
+
+    def live(self, mag="5.2", source="nc", code="1", ago=95, kind="origin", lat="37.1", lng="-122.1", **more):
+        when = time.time() - ago
+        p = dict({"eventsource": source, "eventsourcecode": code, "latitude": lat, "longitude": lng, "title": "3 km W of Example Town, CA", "event-type": "earthquake",
+                  "eventtime": dt.datetime.fromtimestamp(when, dt.timezone.utc).isoformat().replace("+00:00", "Z")}, **more)
+        if mag:
+            p["magnitude"] = mag
+        self.f.heard({"action": "broadcast", "notification": {"product": {"id": {"type": kind, "source": source, "code": source + code}, "properties": p, "status": "UPDATE"}}}, time.time())
+        return [(e["kind"], e["magnitude"]) for e in self.events]
+
+    def test_the_live_feed_is_sooner_and_the_list_does_not_say_it_again(self):
+        self.assertEqual(self.live(), [("earthquake_urgent", "5.2")])
+        self.assertAlmostEqual(self.events[0]["struck"], time.time() - 95, delta=2)
+        q = quake("nc1", 5.4, 37.1, -122.1, "3 km W of Example Town, CA")
+        q["properties"]["time"] -= 95000
+        self.assertEqual(len(self.poll(q)), 1)
+        self.assertEqual(self.f.state["seen"]["nc1"]["mag"], 5.4)                    # the correction is kept
+        q["id"] = "us77"                                                            # the list now prefers another network's id
+        self.assertEqual(len(self.poll(q)), 1)
+        self.assertEqual(len(self.live(source="us", code="77", mag="5.0", ago=90)), 1)
+
+    def test_the_live_feed_has_much_that_is_no_news(self):
+        for more in (dict(kind="phase-data"), dict(kind="dyfi"), dict(mag=None), dict(ago=9000), {"event-type": "quarry blast"}, dict(mag="1.4"), dict(lat="12.0", title="Somewhere far")):
+            self.assertEqual(self.live(**more), [], more)
+        self.f.heard({}, time.time())
 
 
 if __name__ == "__main__":

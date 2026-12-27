@@ -373,6 +373,7 @@ feeds:
     repeat_minutes: 120        # don't announce again within this time
   earthquakes:                 # USGS real-time feed; announce if mag >= M within N miles
     poll_seconds: 60
+    live: true                 # and listen to its product feed, which is a minute or two sooner
     tiers: [[3.0, 50], [4.5, 150], [6.0, 500]]
     urgent:                    # earthquake_urgent (an alert rule with urgent: true speaks day and night)
       - {magnitude: 4.0, miles: 75}            # near home (the Bay Area, for a home there)
@@ -712,7 +713,8 @@ homekit:
 #     level: 80
 #     lights: [Entry/Recessed]
 
-# The cars: trips, charges and habits, from the Tesla data in mqtt.topics (teslaapi/vehicle_data_*). Read only; nothing is sent to a car.
+# The cars: trips, charges and habits, from the Tesla data in mqtt.topics (teslaapi/vehicle_data_*). It only reads,
+# unless you set up `act`.
 # cars:
 #   enabled: true
 #   wifi: {Rover: Tesla_Model_Y}   # name of the car: its name on the Wi-Fi, or its MAC address; tells whether it is home
@@ -721,6 +723,18 @@ homekit:
 #   open_minutes: 15             # a door, trunk or window open this long (at once when it rains or will soon)
 #   house_battery_low: 40        # say so when a car charges while the house battery is below this
 #   sun_to_spare_kw: 4           # house battery full and this much left over: a good time to plug in
+#   act:                         # what it does by itself (README, section 6). Needs the gate: tools/car-gate/README.md
+#     enabled: true
+#     cars: [Rover]              # only these
+#     ssh: {host: tesla-host.example.com, user: opc, key: ~/.ssh/jarvis-car}
+#     night: "22:00"             # from here until night_until: lock, and close the windows
+#     night_until: "06:00"
+#     grace_minutes: 5           # time to unload
+#     keep_percent: 50           # charging pauses for a low house battery only above this
+#     cold_f: 55                 # the cabin, before the first appointment that has a place, or the usual time to leave
+#     hot_f: 82
+#     before_minutes: 40
+#     not: []                    # parts to leave out: rain, night, away, house, sun, leaving, fire, quake
 
 # Wildfire plan: fires, wind, air, closed roads, house battery and which car to take, as one plan. Ask for it, or use a Siri
 # switch (type: wildfire). Said by itself when a fire comes close or an evacuation notice arrives.
@@ -729,6 +743,17 @@ homekit:
 #   watch_miles: 25
 #   ready_miles: 8               # twice this with the wind blowing toward the house
 #   car_miles: 60                # how far the car has to get you
+#   go_to: "1 Main Street, Springfield"   # put on the screen of the plan's car when a fire is near (cars.act)
+
+# After an earthquake that was strong at the house (quake.py). [magnitude, miles]: at least this strong, at most this far.
+# strong: the way out is lit when it is dark, the house is checked a minute later and after half an hour, and what is wrong is said.
+# major: also a plan on the displays, and the cars stop charging at home for a day.
+# quake:
+#   enabled: true
+#   strong: [[5.0, 50], [6.0, 150]]
+#   major: [[6.0, 50], [7.0, 150]]
+#   aftershock_hours: 24         # after a strong one, this long
+#   aftershock_magnitude: 4.5    # smaller ones are only written down
 
 # Real-time alerts, spoken as soon as the event arrives (between the regular
 # updates). kinds: detection (types: person, vehicle, package, doorbell ring...;
@@ -944,12 +969,24 @@ alerts:
     cooldown_minutes: 0
     homepods: [Kitchen]                      # <-- all your speakers
     messages:
-      - "Attention, sir: an earthquake of magnitude {magnitude} has just struck {distance} {direction} of here, {place}."
+      - "Attention, sir: an earthquake of magnitude {magnitude} has just struck {distance} {direction} of here, {place}.{advice}"
+  # - name: quake-check                    # the house after a strong one (quake:)
+  #   kind: quake_check
+  #   urgent: true
+  #   cooldown_minutes: 0
+  #   messages:
+  #     - "{text}"
+  # - name: quake-plan                     # and after a major one
+  #   kind: quake_plan
+  #   urgent: true
+  #   cooldown_minutes: 0
+  #   messages:
+  #     - "{text}"
   - name: earthquake
     kind: earthquake
     cooldown_minutes: 0
     messages:
-      - "An earthquake of magnitude {magnitude} has just been recorded {distance} {direction} of here, {place}."
+      - "An earthquake of magnitude {magnitude} has just been recorded {distance} {direction} of here, {place}.{advice}"
   # What a camera saw (sight:), what is out of the ordinary (normal:), and the wildfire plan (wildfire:).
   # sms: away = text it only when nobody is home (presence:).
   # - name: delivery
@@ -1019,6 +1056,19 @@ alerts:
   #   sms: false
   #   messages:
   #     - "{text}, sir."
+  # - name: car-done               # what Jarvis did to a car (cars.act)
+  #   kind: car_done
+  #   cooldown_minutes: 0
+  #   hours: {from: "07:00", to: "22:00"}
+  #   sms: away
+  #   messages:
+  #     - "{text}, sir."
+  # - name: car-fire
+  #   kind: car_fire
+  #   urgent: true
+  #   cooldown_minutes: 0
+  #   messages:
+  #     - "One more thing, sir: {text}."
   # - name: car-moving
   #   kind: car_moving
   #   urgent: true

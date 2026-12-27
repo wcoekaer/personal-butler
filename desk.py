@@ -13,6 +13,8 @@ console and the address for a Siri Shortcut all reach the same thing:
   known       is it one of us, so that there is nothing to say (known.py)
   lights      the way out during a smoke alarm, and a house that looks lived in (lights.py)
   cars        their trips, habits and reminders (cars.py)
+  care        what it does to a car by itself: lock, close windows, charge, warm up (carcare.py)
+  quake       what to do after an earthquake that was strong here (quake.py)
   wildfire    one plan from the fires, the wind, the air, the roads and the cars (wildfire.py)
 """
 
@@ -28,6 +30,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import camshots
+import carcare
 import cars
 import feeds as feedmod
 import foresight
@@ -39,6 +42,7 @@ import normal
 import outside
 import pandemonium_link
 import presence
+import quake
 import reconstruct
 import sight
 import wildfire
@@ -90,8 +94,10 @@ class Desk:
         self.tasks: set = set()
         self.asking: Optional[asyncio.Semaphore] = None
         self.link = pandemonium_link.Link(cfg)
+        self.cars = cars.CarLog(cfg, j.JOURNAL, dict(getattr(getattr(j, "VEHICLES", None), "names", None) or {}))
+        self.care = carcare.Care(cfg, j.JOURNAL, self.cars, carcare.Hand((cfg.get("cars") or {}).get("act") or {}), self.start, alerter.submit, self.context)
         self.gate = gatekeeper.Gatekeeper(cfg, j.JOURNAL, self.publish, self.security, self.say, self.show,
-                                          door=self.link.door if self.link.enabled else None)
+                                          door=self.link.door if self.link.enabled else None, cars=self.lock_cars if self.care.names else None)
         llm = dict(cfg.get("llm") or {}, web_search=False)
         self.ask_model = lambda prompt: j.ask_json(prompt, llm, None, timeout=ASK_WAIT_S)
         self.persona = (llm.get("_persona") or j.DEFAULT_PERSONA).replace("{assistant}", cfg.get("assistant_name") or "Hearth")
@@ -101,7 +107,6 @@ class Desk:
         self.gateway = None                                    # the UniFi gateway, read only (gateway_watch)
         self.presence = presence.Presence(cfg, j.JOURNAL)
         self.presence.on_change.append(self.came_or_went)
-        self.cars = cars.CarLog(cfg, j.JOURNAL, dict(getattr(getattr(j, "VEHICLES", None), "names", None) or {}))
         self.presence.driving = self.cars.driving
         self.presence.on_clients.append(self.cars.on_wifi)
         self.normal = normal.Normal(cfg, j.JOURNAL)
@@ -116,6 +121,7 @@ class Desk:
         spot = (cfg.get("feeds") or {}).get("home") or {}
         sun = lambda when: outside.sun_altitude(float(spot["lat"]), float(spot["lng"]), when) if spot else 0.0     # unknown: never dark
         self.lights = lights.Lights(cfg, j.JOURNAL, self.put_light, lambda name: self.lutron().level(name) if self.lutron() else None, sun)
+        self.quake = quake.Quake(cfg, j.JOURNAL, self.snapshot, self.quake_facts, self.light_way, self.care.save_power, self.start, alerter.submit)
 
     # --- what the parts need ------------------------------------------------------------------------------
     def start(self, job) -> asyncio.Task:
@@ -176,6 +182,8 @@ class Desk:
         camera's picture, when there is one."""
         if lights.is_smoke(ev) and self.lights.way:
             self.start(self.lights.alarm(ev, now))
+        if ev.get("kind") in quake.KINDS:
+            self.quake.notice(ev, now.timestamp())
         if ev.get("kind") != "detection":
             return None
         try:
@@ -314,8 +322,33 @@ class Desk:
         rain = "it's raining" if sky.get("rain_now") else "rain is on its way" if sky.get("rain_in_min") is not None else ""
         around = {"soc": energy.get("soc"), "solar_kw": energy.get("solar_kw"), "house_kw": energy.get("house_kw"), "rain": rain,
                   "phones_home": self.presence.state() == "home"}
-        for ev in self.cars.check(values, time.time(), around):
-            self.alerter.submit(ev)
+        now = time.time()
+        self.care.now = now
+        for ev in self.cars.check(values, now, around):
+            if not self.care.takes(ev):
+                self.alerter.submit(ev)
+        self.care.look(now, around)
+
+    async def lock_cars(self, on: bool) -> dict:
+        return await self.care.lockdown() if on else await self.care.lifted() or {}
+
+    # --- earthquakes --------------------------------------------------------------------------------------------
+    async def light_way(self) -> None:
+        if not self.presence.away():
+            await self.lights.light_way(dt.datetime.now())
+
+    def quake_facts(self) -> dict:
+        now, feed = dt.datetime.now(), (getattr(self.j, "FEEDS", None) or {}).get("tsunami")
+        fresh = bool(feed and feed.ok_at) and (now - feed.ok_at).total_seconds() < max(3 * feed.interval, 1800)
+        return dict(self.fire_facts(), tsunami=["%s, %s" % (x["label"], x["value"]) for x in feed.hud_items(now)] if fresh else None)
+
+    def check_quake(self) -> None:
+        import hud
+        now, feed = time.time(), (getattr(self.j, "FEEDS", None) or {}).get("earthquakes")
+        self.quake.look(now, dict(feed.state.get("seen") or {}) if feed else {})
+        plan, on = self.quake.scene(now), hud.current_focus()
+        if plan and (not on or on.get("kind") == plan["kind"]):                 # it doesn't push away what is said right now
+            self.show(plan, plan["text"], 75)
 
     # --- wildfire -----------------------------------------------------------------------------------------------
     def fire_facts(self) -> dict:
@@ -351,6 +384,7 @@ class Desk:
         if not (self.cfg.get("wildfire") or {}).get("enabled") or not self.j.JOURNAL:
             return None
         p = self.fire_plan()
+        self.care.fire(p, time.time())
         mark, last = wildfire.mark(p), self.j.JOURNAL.get("wildfire") or ""
         if mark == last or p["level"] not in ("ready", "go"):
             if p["level"] not in ("ready", "go") and last:
@@ -366,10 +400,10 @@ class Desk:
         return p
 
     async def minute(self) -> None:
-        """Once a minute: the lights of an empty house, and whether a fire got serious."""
+        """Once a minute: the lights of an empty house, whether a fire got serious, and the house after an earthquake."""
         while True:
             for what, job in (("lights", lambda: self.lights.tick(self.presence.away_for(), dt.datetime.now())),
-                              ("welcome lights", lambda: self.lights.goodnight(dt.datetime.now())), ("wildfire", self.check_fire)):
+                              ("welcome lights", lambda: self.lights.goodnight(dt.datetime.now())), ("wildfire", self.check_fire), ("earthquake", self.check_quake)):
                 try:
                     result = job()
                     if asyncio.iscoroutine(result):
@@ -392,7 +426,7 @@ class Desk:
         if self.asking is None:
             self.asking = asyncio.Semaphore(2)
         async with self.asking:
-            state = state_text(self.snapshot(), self.gate.on) + self.presence.line() + self.cars.lines()
+            state = state_text(self.snapshot(), self.gate.on) + self.presence.line() + self.cars.lines() + quake.line(self.quake)
             d = await asyncio.to_thread(reconstruct.answer, question, self.j.JOURNAL, dt.datetime.now(), self.ask_model, self.persona,
                                         self.cfg.get("listener_name") or "Somebody", state)
         rows = [d["rows"][i - 1] for i in d["used"]] or d["rows"]

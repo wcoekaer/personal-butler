@@ -149,13 +149,29 @@ class CarLog:
         s["open_since"] = (s.get("open_since") or at) if open_ and alone else 0
         s["unlocked_since"] = (s.get("unlocked_since") or at) if v.get("locked") is False and alone else 0
         s.update(at=at, odo=odo, soc=soc, range=c.get("battery_range"), limit=c.get("charge_limit_soc"), kw=c.get("charger_power") or 0, open=open_,
-                 plugged=c.get("charging_state") not in ("Disconnected", None), charging=charging)
+                 plugged=c.get("charging_state") not in ("Disconnected", None), charging=charging, charge_state=c.get("charging_state"),
+                 amps=c.get("charge_current_request"), amps_max=c.get("charge_current_request_max"),
+                 volts=c.get("charger_voltage") if (c.get("charger_voltage") or 0) >= 100 else None, locked=v.get("locked"), inside=bool(v.get("is_user_present")))
         s.setdefault("since", at)                                # the first day of the log
         return out
 
+    def heard(self, name: str, seen: dict) -> None:
+        """What the gate of carcare.py read just now: the parts that matter before the broker's next reading. Not its time: a trip or a
+        charge is only seen by comparing the broker's readings."""
+        s = self.state.setdefault(name, {})
+        s["locked"], s["inside"] = seen.get("locked"), bool(seen.get("inside"))
+        if seen.get("locked"):
+            s["unlocked_since"] = 0
+        if not seen.get("windows"):
+            s["open"] = [x for x in s.get("open") or [] if x != "a window"]
+            s["open_since"] = s.get("open_since", 0) if s["open"] else 0
+        for ours, theirs in (("charge_state", "charge"), ("amps", "amps"), ("amps_max", "amps_max"), ("limit", "limit")):
+            if seen.get(theirs) is not None:
+                s[ours] = seen[theirs]
+
     @staticmethod
-    def event(kind: str, name: str, text: str) -> dict:
-        return {"kind": kind, "device": name, "vehicle": name, "text": text}
+    def event(kind: str, name: str, text: str, **more) -> dict:
+        return dict({"kind": kind, "device": name, "vehicle": name, "text": text}, **more)
 
     # --- habits --------------------------------------------------------------------------------------------------------
     def trips(self, name: str, days: int, now: float) -> List[dict]:
@@ -202,17 +218,18 @@ class CarLog:
         rain = around.get("rain") or ""
         opened = bool(s.get("open")) and fresh and parked and s["open_since"] and now - s["open_since"] >= (0 if rain else self.open_s)
         if self.once(s, "open", opened, "rain" if rain else "now"):
-            out.append(self.event("car_open", name, "%s is parked with %s open%s" % (name, join(s["open"]), ", and %s" % rain if rain else "")))
+            out.append(self.event("car_open", name, "%s is parked with %s open%s" % (name, join(s["open"]), ", and %s" % rain if rain else ""),
+                                  about="windows" if s["open"] == ["a window"] else "open", rain=bool(rain)))
         unlocked = fresh and parked and home is False and s.get("unlocked_since") and now - s["unlocked_since"] >= 2 * self.open_s
         if self.once(s, "unlocked", bool(unlocked)):
-            out.append(self.event("car_open", name, "%s is not locked, and it's not at home" % name))
+            out.append(self.event("car_open", name, "%s is not locked, and it's not at home" % name, about="unlocked"))
         # charging
         soc, limit = s.get("soc"), s.get("limit") or 80
         if soc is None:
             return out
         house = around.get("soc")
         if self.once(s, "house", bool(s.get("charging") and fresh and home is not False and s.get("kw", 0) >= 3 and house is not None and house <= self.house_low)):
-            out.append(self.event("car_house", name, "%s is charging with %d kilowatts, and the house battery is down to %d%%" % (name, round(s["kw"]), round(house))))
+            out.append(self.event("car_house", name, "%s is charging with %d kilowatts, and the house battery is down to %d%%" % (name, round(s["kw"]), round(house)), about="house"))
         spare = (around.get("solar_kw") or 0) - (around.get("house_kw") or 0)
         if home and parked and not s.get("plugged") and soc <= limit - 15 and 10 <= when.hour < 15 and house is not None and house >= 95 and spare >= self.spare_kw:
             if self.once(s, "sun", True, today):

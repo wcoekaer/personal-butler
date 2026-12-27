@@ -461,21 +461,22 @@ infrastructure:
   #   parallel: 4              # hosts updated at once (production always one at a time)
   #   host_timeout_minutes: 90
 
-# Alerts by SMS through ClickSend (sms.py). Every alert Jarvis speaks -- alert rules and
-# persistent conditions -- is also texted; scheduled briefings never are. Credentials in .env:
-# CLICKSEND_USERNAME and CLICKSEND_API_KEY. Test with: ./jarvis sms "Test from Jarvis"
+# Text messages through ClickSend (sms.py). Every alert Jarvis speaks -- alert rules and
+# persistent conditions -- is also texted; with `everything`, so is all else that goes to the speakers.
+# Credentials in .env: CLICKSEND_USERNAME and CLICKSEND_API_KEY. Test with: ./jarvis sms "Test from Jarvis"
 sms:
   enabled: false
   to: ["+15555550123"]          # international format; one or more numbers
   # from: "+15555550100"        # optional: a ClickSend dedicated number (else ClickSend's shared pool)
   prefix: "{assistant}: "       # added in front of every text
+  everything: false             # true: text whatever is spoken, also briefings, answers and rules with sms: false or away
   conditions: true              # persistent conditions and their "resolved" follow-ups
   say: false                    # messages other systems post on mqtt.say_topic
   during_quiet: false           # true: also text the alerts quiet mode keeps silent
   exclude: []                   # alert rule / condition names never to text (or `sms: false` on a rule)
   only: []                      # if set, text only these rule / condition names
-  max_chars: 306                # longer texts are cut (306 = two message parts)
-  dedupe_minutes: 10            # drop a repeat of the exact same text within this time
+  max_chars: 306                # longer texts are cut (306 = two message parts); 0: never, which `everything` needs for briefings
+  dedupe_minutes: 10            # drop a repeat of the exact same text within this time (not with `everything`)
   max_per_hour: 20              # cost guard: at most this many texts per hour
 
 # Paired iPhone service (TLS). Issue one link per phone with jarvis mobile-pair.
@@ -988,7 +989,7 @@ alerts:
     messages:
       - "An earthquake of magnitude {magnitude} has just been recorded {distance} {direction} of here, {place}.{advice}"
   # What a camera saw (sight:), what is out of the ordinary (normal:), and the wildfire plan (wildfire:).
-  # sms: away = text it only when nobody is home (presence:).
+  # sms: away = text it only when nobody is home (presence:); sms.everything also texts it whenever it is spoken.
   # - name: delivery
   #   kind: delivery
   #   cooldown_minutes: 60

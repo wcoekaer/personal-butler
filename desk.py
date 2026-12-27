@@ -165,9 +165,9 @@ class Desk:
         j, cfg = self.j, self.cfg
         targets = homepods or (cfg.get("homekit") or {}).get("homepods") or cfg.get("alert_homepods") or cfg.get("homepods")
         TAP.add("say", "answer", text)
-        if tell:
-            self.alerter.sms.forward("alert", "lockdown", text)
         aid = j.JOURNAL.announcement("answer", "desk", text, targets) if j.JOURNAL else None
+        if tell:
+            self.alerter.sms.forward("alert", "lockdown", text, aid=aid)
         return await self.alerter._speak(text, targets, (cfg.get("playback") or {}).get("volume"), aid, None, True)
 
     def text_message(self, body: str) -> None:

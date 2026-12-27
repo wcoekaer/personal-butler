@@ -128,7 +128,7 @@ a file. `.env.example` lists them all.
 | `LUTRON_USERNAME`, `LUTRON_PASSWORD` | Telnet login of a Lutron RadioRA 2 main repeater (`feeds.lutron`) |
 | `UNIFI_HOST`, `UNIFI_USERNAME`, `UNIFI_PASSWORD` | the UniFi gateway, for the network display (`netwatch`; a local account with the least access that works, see section 10) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` | emailing the briefing audio (`email_reports`; e.g. an iCloud app-specific password) |
-| `CLICKSEND_USERNAME`, `CLICKSEND_API_KEY` | texting alerts by SMS (`sms`; ClickSend Dashboard > Developers > API credentials) |
+| `CLICKSEND_USERNAME`, `CLICKSEND_API_KEY` | text messages by SMS (`sms`; ClickSend Dashboard > Developers > API credentials) |
 | `PANDEMONIUM_KEY` | the house key of [Pandemonium](https://github.com/wcoekaer/pandemonium) (`pandemonium`; made on that machine, see section 7) |
 | `HIBP_API_KEY` | only for the breach check of the identity guard (`feeds.identity.breaches`; a paid key of haveibeenpwned.com) |
 | `JARVIS_TEAM_ID`, `JARVIS_BUNDLE_PREFIX` | code signing for the JarvisHome bridge |
@@ -156,7 +156,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `homekit` | the Siri accessory: switches, setup code, acknowledgements, quiet mode; `garage_door` |
 | `email_reports` | email a briefing's audio (`to`, `broadcasts`, `format`) after it plays |
 | `infrastructure` | daily patch check of your servers over SSH, mailed each morning and shown on the HUD; with `update.enabled`, then cleans up and updates them (packages and Ksplice, never a reboot) and mails what was done (section 5) |
-| `sms` | text alerts by SMS through ClickSend (`to`, filters, cost guards; section 6) |
+| `sms` | text messages through ClickSend: alerts, or `everything` that is spoken (`to`, filters, cost guards; section 6) |
 | `presence` | is somebody home: phones to look for, the summary when you are back, which speakers are near what (section 6) |
 | `normal` | how much history makes something usual or unusual at a camera (section 6) |
 | `sight` | cameras whose pictures may be looked at, the model, limits per hour and day (section 6) |
@@ -382,7 +382,7 @@ speaks it on `alert_homepods` (or the rule's `homepods`/`volume`). Optional filt
 `types`, `cameras`, `ports`, `threshold`, `severities`, `events`/`exclude_events` (event names, e.g. NWS),
 `max_miles`, `hours`, and
 `accessory`/`room`/`characteristic`/`text` for HomeKit events. `cooldown_minutes` applies
-per rule. `sms: false` keeps a rule from texting; `sms: away` texts only when nobody is home. Phrases without per-event placeholders are synthesized once and cached
+per rule. `sms: false` keeps a rule from texting; `sms: away` texts only when nobody is home (`sms.everything` texts whatever is spoken, also for these). Phrases without per-event placeholders are synthesized once and cached
 (`~/Library/Caches/jarvis/alerts/`), so they play within a couple of seconds. Alerts never
 cut into a briefing: playback is serialized. Every spoken alert is logged to
 `~/Library/Logs/jarvis/alerts.jsonl`, which feeds the weekly recap. Rules marked
@@ -640,13 +640,20 @@ The first look only learns what is normal. A DNS change counts when it is still 
 
 With `sms.enabled`, every alert Jarvis speaks is also sent as a text to the numbers in
 `sms.to`, through [ClickSend](https://www.clicksend.com)'s REST API. That covers alert rules
-and persistent conditions (and their "resolved" follow-ups). Scheduled briefings are never
-texted. Messages that other systems post on `mqtt.say_topic` are texted only with
-`say: true`. Put the account username and API key in `.env` (`CLICKSEND_USERNAME`,
+and persistent conditions (and their "resolved" follow-ups). Messages that other systems post
+on `mqtt.say_topic` are texted only with `say: true`, briefings and spoken answers only with
+`everything: true`. Put the account username and API key in `.env` (`CLICKSEND_USERNAME`,
 `CLICKSEND_API_KEY`), then send a test:
 
     ./jarvis sms "Test from Jarvis"
 
+- **Everything that is spoken:** with `everything: true` each line that goes to the speakers is
+  texted as it is said: briefings, answers, messages of other systems, `./jarvis say`, a line
+  that is repeated within minutes, and rules with `sms: false` or `sms: away`. Those two then
+  only decide about alerts that are not spoken because nobody is home. Two things are left out:
+  the short "one moment" before a briefing you ask for, and a replay. `exclude` still keeps a
+  name off the phone (`exclude: [hourly]` for the hourly briefing). Set `max_chars: 0` too, or
+  briefings are cut. A briefing of 1,100 characters costs eight message parts.
 - **Same rules as speech:** an alert is texted when it would be spoken. Rule cooldowns apply,
   and quiet mode holds back non-urgent texts too (set `during_quiet: true` to text them
   anyway).
@@ -654,9 +661,12 @@ texted. Messages that other systems post on `mqtt.say_topic` are texted only wit
   on a rule keeps it off SMS.
 - **Text format:** each text starts with `prefix` (default `{assistant}: `). Typographic
   quotes and dashes become plain ASCII so a message stays in the 160-character GSM alphabet;
-  longer texts are cut at `max_chars` (306, two message parts).
-- **Cost guards:** the same text isn't sent twice within `dedupe_minutes`, and at most
-  `max_per_hour` texts go out per hour; further alerts are logged and still spoken.
+  other letters lose their accent, and other signs become a question mark. Longer texts are cut
+  at `max_chars` (306, two message parts; 0: never). What is longer than 1,200 characters goes
+  out as numbered messages, because ClickSend drops everything after 1,224 characters and still
+  reports success.
+- **Cost guards:** the same alert text isn't sent twice within `dedupe_minutes`, and at most
+  `max_per_hour` texts go out per hour (a long one counts once); the rest is still spoken.
 - **Never in the way:** texts are sent in the background, so a slow or failing ClickSend
   call never delays or stops the spoken alert. Failures are logged with ClickSend's reason;
   phone numbers in the log show only their last four digits.

@@ -1,8 +1,9 @@
-"""Alerts by SMS through ClickSend.
+"""Text messages (SMS) through ClickSend.
 
 Every alert Jarvis speaks can also go out as a text message: alert rules and
-persistent conditions (and their "resolved" follow-ups). Scheduled briefings
-never do; messages other systems post on the say topic only with `say: true`.
+persistent conditions (and their "resolved" follow-ups); messages other systems
+post on the say topic only with `say: true`. With `everything: true` whatever goes
+to the speakers is texted: briefings, answers and rules with `sms: false` too.
 
 Credentials come from .env: CLICKSEND_USERNAME (the ClickSend account username,
 usually its email address) and CLICKSEND_API_KEY (Dashboard > Developers > API
@@ -22,6 +23,7 @@ import collections
 import logging
 import os
 import time
+import unicodedata
 import uuid
 from typing import Dict, List, Optional
 
@@ -32,13 +34,38 @@ CLICKSEND_URL = "https://rest.clicksend.com/v3/sms/send"
 # One character outside the GSM-7 alphabet switches the whole message to UCS-2,
 # which cuts a message part from 160 to 70 characters (and multiplies the cost).
 _GSM_SAFE = {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-",
-             "…": "...", "°": " deg", " ": " ", "•": "-", "·": "-"}
+             "…": "...", "°": " deg", "−": "-", "`": "'", " ": " ", "•": "-", "·": "-"}
+
+_GSM = frozenset("@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿"
+                 "abcdefghijklmnopqrstuvwxyzäöñüà^{}\\[~]|€")
+
+# ClickSend cuts off what is longer than 8 parts (1224 characters, or 536 outside the alphabet above) and still answers
+# SUCCESS. Room is left for the page number, and for signs like [ and € that count twice.
+WHOLE = 1200
 
 
 def gsm_text(text: str) -> str:
     for a, b in _GSM_SAFE.items():
         text = text.replace(a, b)
-    return " ".join(text.split())
+    return "".join(c if c in _GSM else _plain(c) for c in " ".join(text.split()))
+
+
+def _plain(c: str) -> str:
+    """ō becomes o. What has no such letter becomes a question mark: a number must not lose its sign unseen."""
+    c = "".join(x for x in unicodedata.normalize("NFD", c) if not unicodedata.combining(x))
+    return c if c in _GSM else "?"
+
+
+def pages(text: str) -> List[str]:
+    """The text as messages that arrive whole, each up to the end of a sentence where there is one."""
+    out = []
+    while len(text) > WHOLE:
+        ends = [text.rfind(end, 0, WHOLE) + 1 for end in (". ", "! ", "? ")]
+        cut = max(ends) or text.rfind(" ", 0, WHOLE) + 1 or WHOLE
+        out.append(text[:cut].strip())
+        text = text[cut:].strip()
+    out.append(text)
+    return ["(%d/%d) %s" % (i, len(out), page) for i, page in enumerate(out, 1)] if len(out) > 1 else out
 
 
 def shorten(text: str, limit: int) -> str:
@@ -112,7 +139,7 @@ class ClickSend:
 
 
 class SmsRelay:
-    """Decides which spoken alerts become texts, formats them and sends them."""
+    """Decides what becomes a text, formats it and sends it."""
 
     def __init__(self, cfg: Optional[dict], assistant: str = "Hearth", client=None, clock=time.time, journal=None):
         cfg = cfg or {}
@@ -121,11 +148,13 @@ class SmsRelay:
         to = cfg.get("to") or []
         self.to = [str(n).strip() for n in (to if isinstance(to, list) else [to]) if str(n).strip()]
         self.prefix = str(cfg.get("prefix", "{assistant}: ")).replace("{assistant}", assistant)
-        self.max_chars = int(cfg.get("max_chars", 306))          # 2 message parts
+        self.max_chars = int(cfg.get("max_chars", 306))          # 2 message parts; 0: never cut
         self.max_per_hour = int(cfg.get("max_per_hour", 20))
         self.dedupe_s = float(cfg.get("dedupe_minutes", 10)) * 60
         self.only = set(cfg.get("only") or [])
         self.exclude = set(cfg.get("exclude") or [])
+        self.everything = bool(cfg.get("everything"))
+        self.texted = collections.deque(maxlen=100)     # announcements (journal ids) that went out as a text
         self.client = client
         if self.client is None:
             user, key = os.environ.get("CLICKSEND_USERNAME"), os.environ.get("CLICKSEND_API_KEY")
@@ -149,11 +178,30 @@ class SmsRelay:
             return False
         if kind in ("condition", "condition_resolved") and not self.cfg.get("conditions", True):
             return False
-        if name in self.exclude or (self.only and name not in self.only):
+        if self.kept_off(name):
             return False
         if quiet and not self.cfg.get("during_quiet", False):
             return False
         return True
+
+    def kept_off(self, name: str) -> bool:
+        return name in self.exclude or bool(self.only and name not in self.only)
+
+    def room(self) -> bool:
+        """The cost guard: False when this hour has had its texts. Counts the one that is about to go."""
+        now = self.clock()
+        while self.sent_times and now - self.sent_times[0] > 3600:
+            self.sent_times.popleft()
+        if self.max_per_hour and len(self.sent_times) >= self.max_per_hour:
+            if now - self.capped_logged > 3600:
+                self.capped_logged = now
+                log.warning("sms limit reached (%d per hour); the rest of this hour is not texted", self.max_per_hour)
+            return False
+        self.sent_times.append(now)
+        return True
+
+    def body(self, text: str) -> str:
+        return shorten(gsm_text(self.prefix + text), self.max_chars)
 
     def decide(self, kind: str, name: str, text: str, quiet: bool = False,
                key: Optional[str] = None, cooldown: float = 0) -> Optional[str]:
@@ -163,19 +211,12 @@ class SmsRelay:
         now = self.clock()
         if key and cooldown and now - self.last_key.get(key, -1e12) < cooldown:
             return None
-        body = shorten(gsm_text(self.prefix + text), self.max_chars)
+        body = self.body(text)
         if now - self.last_body.get(body, -1e12) < self.dedupe_s:
             log.info("sms %s skipped (same text sent recently)", name)
             return None
-        while self.sent_times and now - self.sent_times[0] > 3600:
-            self.sent_times.popleft()
-        if self.max_per_hour and len(self.sent_times) >= self.max_per_hour:
-            if now - self.capped_logged > 3600:
-                self.capped_logged = now
-                log.warning("sms limit reached (%d per hour); further alerts are not texted this hour",
-                            self.max_per_hour)
+        if not self.room():
             return None
-        self.sent_times.append(now)
         self.last_body = {b: t for b, t in self.last_body.items() if now - t < self.dedupe_s}
         self.last_body[body] = now
         if key:
@@ -184,21 +225,41 @@ class SmsRelay:
 
     # -- sending ----------------------------------------------------------------
     def forward(self, kind: str, name: str, text: str, quiet: bool = False,
-                key: Optional[str] = None, cooldown: float = 0) -> Optional[str]:
-        """Text this alert in the background if the policy allows it."""
+                key: Optional[str] = None, cooldown: float = 0, aid: Optional[str] = None) -> Optional[str]:
+        """Text this alert in the background if the policy allows it. `aid`: its announcement in the journal."""
         body = self.decide(kind, name, text, quiet, key, cooldown)
         if body:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return body
-            task = loop.create_task(self.deliver(body, name))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self.texted.append(aid)
+            self._send(body, name)
         return body
 
+    def spoken(self, aid: str) -> None:
+        """This announcement goes to the speakers now. With `everything` it is texted too, unless its alert was already;
+        a replay was texted the first time."""
+        if not (self.enabled and self.everything) or aid in self.texted:
+            return
+        said = self.journal.announcements(aid=aid)[0]
+        if said["kind"] == "replay" or self.kept_off(said["name"]) or not self.room():
+            return
+        self.texted.append(aid)
+        self._send(self.body(said["text"]), said["name"])
+
+    def _send(self, body: str, name: str) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self.deliver(body, name))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
     async def deliver(self, body: str, name: str = "test", to: Optional[List[str]] = None) -> bool:
-        to = to or self.to
+        ok = True
+        for page in pages(body):
+            ok = await self._deliver(page, name, to or self.to) and ok
+        return ok
+
+    async def _deliver(self, body: str, name: str, to: List[str]) -> bool:
         if self.journal:
             accepted = True
             for number in to:

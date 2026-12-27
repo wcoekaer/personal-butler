@@ -1891,6 +1891,11 @@ async def deliver(audio, homepods, volume, aid=None, during=None):
     try:
         if JOURNAL and aid:
             JOURNAL.progress(aid, 'queued')
+            if TEXTS and homepods:                    # everything that is said comes past here (`sms.everything`)
+                try:
+                    TEXTS.spoken(aid)
+                except Exception:                     # never in the way of the voice
+                    log.exception("what is said now could not be texted")
         ok = await play(audio, homepods, volume, results, aid, during=during)
         if JOURNAL and aid:
             JOURNAL.finish(aid, results)
@@ -2188,7 +2193,7 @@ class Alerter:
         self.desk: Optional["desk.Desk"] = None      # what can be asked of Jarvis, and the lockdown
         self.told: Dict[str, dt.datetime] = {}       # camera -> when a person alert took its picture along
         self.named: Dict[str, dt.datetime] = {}      # delivery company -> when it was said that they are here
-        # alerts (never briefings) also go out by SMS when `sms:` is enabled
+        # alerts also go out by SMS when `sms:` is enabled; what else is said: deliver()
         self.sms = smsmod.SmsRelay(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), journal=JOURNAL)
         # what an alert most likely means, asked just before it is spoken (`judgment:`)
         llm = dict(cfg.get("llm") or {}, web_search=False)
@@ -2323,7 +2328,7 @@ class Alerter:
                         JOURNAL.progress(aid, 'suppressed', 'quiet mode')
                     self.sms.forward(ev['kind'], ev.get('rule', ev['kind']), ev['text'], quiet=True)
                     continue
-                self.sms.forward(ev['kind'], ev.get('rule', ev['kind']), ev['text'])
+                self.sms.forward(ev['kind'], ev.get('rule', ev['kind']), ev['text'], aid=aid)
                 if away:
                     self._not_heard(ev["kind"], ev["text"], aid)
                     continue
@@ -2480,14 +2485,14 @@ class Alerter:
 
     def _announce(self, rule: dict, name: str, ev: dict, text: str, sms: Optional[dict], once: bool = False) -> None:
         """Text the alert of a rule, and speak it in the background."""
-        if sms:
-            self.sms.forward("alert", name, text, **sms)
         homepods = rule.get("homepods") or self.cfg.get("alert_homepods") or self.cfg.get("homepods")
         volume = rule.get("volume", self.cfg["playback"].get("volume"))
         log.info("alert %s: %r -> %s", name, text, ", ".join(homepods))
         TAP.add("say", name, text)
         aid = JOURNAL.announcement('alert', name, text, homepods, ev.get('_event_id'),
                                    facts=self.event_facts(ev)) if JOURNAL else None
+        if sms:
+            self.sms.forward("alert", name, text, aid=aid, **sms)
         if self.empty_house(rule):
             self._not_heard(name, text, aid)
             return
@@ -2591,6 +2596,7 @@ class QuietMode:
 QUIET: Optional[QuietMode] = None
 SHOTS: Optional["camshots.CameraShots"] = None   # camera pictures of person alerts (hud.camera_shots)
 DESK: Optional["desk.Desk"] = None               # questions, lockdown, the coding agents (desk.py)
+TEXTS: Optional["smsmod.SmsRelay"] = None        # text messages (sms:)
 INFRA: Optional["infra.Infrastructure"] = None   # daily patch check of the servers (infrastructure)
 ON_DEMAND_LOCK: Optional[asyncio.Lock] = None
 
@@ -3280,6 +3286,8 @@ async def scheduler(cfg: dict) -> None:
     global QUIET
     QUIET = QuietMode(cfg)
     alerter = Alerter(cfg)
+    global TEXTS
+    TEXTS = alerter.sms
     alert_task = asyncio.create_task(alerter.run())
     alerter.task = alert_task
     if MQTT:
@@ -3649,7 +3657,9 @@ def main() -> int:
     if args.cmd in ('status', 'doctor', 'history', 'forecast', 'dashboard', 'replay', 'ack', 'snooze', 'quiet', 'lockdown'):
         return operations_cmd(args, cfg)
 
-    global MQTT
+    global MQTT, TEXTS
+    if args.cmd in ("say", "test"):                   # these speak without the daemon
+        TEXTS = smsmod.SmsRelay(cfg.get("sms"), cfg["assistant_name"], journal=JOURNAL)
     if args.cmd in ("run", "test") and (cfg.get("mqtt") or {}).get("enabled"):
         MQTT = MqttState(cfg["mqtt"])
         MQTT.condition_topics = sorted({r['topic'] for r in cfg.get('conditions', []) if r.get('enabled', True)})
@@ -3707,7 +3717,8 @@ def main() -> int:
         homepods = args.homepod or cfg.get("homepods") or []
         with tempfile.TemporaryDirectory(prefix="jarvis-") as tmp:
             audio = synthesize(args.text, cfg, Path(tmp))
-            ok = asyncio.run(play(audio, homepods, cfg["playback"].get("volume")))
+            aid = JOURNAL.announcement("say", "terminal", args.text, homepods)
+            ok = asyncio.run(deliver(audio, homepods, cfg["playback"].get("volume"), aid))
         return 0 if ok else 1
     return 0
 

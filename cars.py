@@ -82,6 +82,10 @@ class CarLog:
         rhythm = s.get("unseen", 0) if s.get("wifi_since", now) < now - 7 * DAY else DAY
         return False if stopped and now - stopped > max(900, 1.5 * rhythm) else None
 
+    def parked_at(self, name: str) -> Optional[float]:
+        """When this car last parked, when that was at home."""
+        return (self.state.get(name) or {}).get("stopped") if self.home(name) else None
+
     def driving(self) -> bool:
         return any(s.get("trip") for s in self.state.values())
 

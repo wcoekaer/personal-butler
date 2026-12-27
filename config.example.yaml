@@ -675,9 +675,27 @@ homekit:
 #   cameras: [Driveway, Entry, Meadow]   # outdoors; think twice before you name a room
 #   cars_in_view: [Driveway]       # usually a car in the picture: always the smallest copy
 #   car_cameras: [Driveway]      # gateway cameras that read plates: tells cars that were here before from new ones
+#   keep_unknown_plates_days: 0  # 30: keep the plates of cars that were never here before, on this Mac only, for `./jarvis cars`
+#   second_look_seconds: 6       # a truck or a box without a company name gets another look; 0: never
 #   min_seconds: 90              # per camera
 #   max_per_hour: 25
 #   max_per_day: 150
+
+# Is it you? A person alert with `known: quiet` stays silent for these people. Clues: their face (named exactly so in UniFi Protect),
+# their car (`./jarvis cars`, or a Tesla that just parked at home), their phone coming home or next to the camera. Needs `presence`.
+# known:
+#   enabled: true
+#   people:
+#     - name: Sam
+#       face: Sam                # the name in Protect
+#       phones: ["02:00:00:00:00:01"]   # the Wi-Fi address of one phone, as UniFi lists it
+#       cars: [Model Y]          # names from vehicles:
+#   quiet_minutes: 10            # a face, a car or coming home counts this long, on every camera
+#   gone_minutes: 20             # coming home: the phone was away at least this long
+#   wait_seconds: 15             # by day an alert waits this long for a clue; never at night or with nobody home
+#   near:                        # camera: access points next to it. A phone there counts for that camera only, and not at night
+#     Driveway: [Garage AP]
+#   night: {from: "22:00", to: "06:00"}
 
 # Lights. Only the ones in feeds.lutron.may_switch can be moved at all.
 # lights:
@@ -724,6 +742,7 @@ alerts:
     cameras: [Battery Pad, Entry, Bedroom Hallway, Driveway]
     cooldown_minutes: 5        # per rule: at most one announcement per 5 minutes
     # usual: hold                # the routine of the day stays quiet while somebody is home (normal:)
+    # known: quiet               # first find out whether it is one of known.people
     messages:
       - "Pardon the interruption. Someone has been detected at the {camera} camera."
       - "A brief note, sir: there is someone at the {camera} camera."

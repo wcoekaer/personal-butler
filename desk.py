@@ -10,6 +10,7 @@ console and the address for a Siri Shortcut all reach the same thing:
   presence    is somebody home (presence.py), and the summary when somebody comes back
   normal      is this usual at this time of day (normal.py)
   sight       what a camera saw (sight.py)
+  known       is it one of us, so that there is nothing to say (known.py)
   lights      the way out during a smoke alarm, and a house that looks lived in (lights.py)
   cars        their trips, habits and reminders (cars.py)
   wildfire    one plan from the fires, the wind, the air, the roads and the cars (wildfire.py)
@@ -32,6 +33,7 @@ import feeds as feedmod
 import foresight
 import gatekeeper
 import judgment
+import known
 import lights
 import normal
 import outside
@@ -107,6 +109,10 @@ class Desk:
         eyes = dict(llm, model=own.get("model") or llm.get("model"))
         self.sight = sight.Sight(cfg, j.JOURNAL, self.picture, lambda prompt, jpeg: j.ask_json(prompt, eyes, jpeg, timeout=25), alerter.submit,
                                  self.gateway_event)
+        self.known = known.Known(cfg, j.JOURNAL)
+        self.known.parked = self.cars.parked_at
+        self.presence.on_clients.append(lambda clients, now: self.known.on_clients(clients, now, self.presence.points))
+        self.sight.on_faces, self.sight.on_own_car = self.known.faces, self.known.car
         spot = (cfg.get("feeds") or {}).get("home") or {}
         sun = lambda when: outside.sun_altitude(float(spot["lat"]), float(spot["lng"]), when) if spot else 0.0     # unknown: never dark
         self.lights = lights.Lights(cfg, j.JOURNAL, self.put_light, lambda name: self.lutron().level(name) if self.lutron() else None, sun)
@@ -179,6 +185,22 @@ class Desk:
         except Exception as e:
             log.warning("could not tell whether this is usual: %s", type(e).__name__)
         return self.sight.notice(ev)
+
+    async def who_is_it(self, ev: dict, found: Optional[dict], wait: float) -> tuple:
+        """(delivery company, "quiet" | "with" | "", why) for a person at a camera. Looks again for `wait` seconds while nothing is known."""
+        until, found = time.monotonic() + wait, found or {}
+        while True:
+            if self.gateway and self.presence.enabled and time.time() - self.presence.read_at > 8:       # where the phones are now, not a minute ago
+                try:
+                    await asyncio.wait_for(self.presence.poll(self.gateway), 3)
+                except Exception as e:                    # then there is no clue from a phone, and it speaks
+                    log.info("the phones could not be read (%s)", type(e).__name__)
+            company = found.get("company") or self.sight.company_here()
+            what, why = self.known.verdict(str(ev.get("camera_name") or ""), found.get("people"))
+            left = until - time.monotonic()
+            if company or what or left <= 0:
+                return company, what, why
+            await asyncio.sleep(min(2.0, left))
 
     def lutron(self):
         return (getattr(self.j, "FEEDS", None) or {}).get("lutron")

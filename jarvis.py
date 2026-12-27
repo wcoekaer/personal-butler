@@ -2187,6 +2187,7 @@ class Alerter:
         self.ready = False
         self.desk: Optional["desk.Desk"] = None      # what can be asked of Jarvis, and the lockdown
         self.told: Dict[str, dt.datetime] = {}       # camera -> when a person alert took its picture along
+        self.named: Dict[str, dt.datetime] = {}      # delivery company -> when it was said that they are here
         # alerts (never briefings) also go out by SMS when `sms:` is enabled
         self.sms = smsmod.SmsRelay(cfg.get("sms"), cfg.get("assistant_name", "Hearth"), journal=JOURNAL)
         # what an alert most likely means, asked just before it is spoken (`judgment:`)
@@ -2369,7 +2370,8 @@ class Alerter:
                     log.info("alert %s suppressed (cooldown)", name)
                     TAP.add("hold", name, judgment.describe(ev), "said %d minutes ago" % ((now - last).total_seconds() // 60))
                     break
-                if ev["kind"] == "delivery" and now - self.told.get(ev["camera_name"], dt.datetime.min) < dt.timedelta(seconds=45):
+                if ev["kind"] == "delivery" and (now - self.told.get(ev["camera_name"], dt.datetime.min) < dt.timedelta(seconds=45)
+                                                 or self._named_lately(ev.get("company"))):
                     self.last_fired[cooldown_key] = now
                     TAP.add("hold", name, judgment.describe(ev), "said with the person alert")
                     break
@@ -2391,10 +2393,12 @@ class Alerter:
                 if JOURNAL:
                     JOURNAL.put('cooldown:' + cooldown_key, now.timestamp())
                 sms = dict(key=cooldown_key, cooldown=cooldown.total_seconds()) if texted else None
-                if judged:
+                if ev["kind"] == "delivery" and ev.get("company"):
+                    self.named[ev["company"]] = now
+                if judged or self._asks_who(rule, ev):
                     if sight:
                         self.told[ev["camera_name"]] = now
-                    self._start(self._think_first(rule, name, ev, text, sms, picture, sight))
+                    self._start(self._think_first(rule, name, ev, text, sms, picture, sight, cooldown_key, judged))
                 else:
                     self._announce(rule, name, ev, text + (" That's unusual for this hour." if ev.get("unusual") else ""), sms)
                 break  # first matching rule wins
@@ -2418,9 +2422,25 @@ class Alerter:
         if aid:
             JOURNAL.progress(aid, 'suppressed', NOBODY_HOME)
 
+    def _asks_who(self, rule: dict, ev: dict) -> bool:
+        """A rule with `known: quiet` first finds out whether it is one of us (known.py)."""
+        return rule.get("known") == "quiet" and ev["kind"] == "detection" and bool(self.desk) and self.desk.known.enabled
+
+    def _named_lately(self, company: Optional[str], minutes: float = 4) -> bool:
+        return dt.datetime.now() - self.named.get(company or "", dt.datetime.min) < dt.timedelta(minutes=minutes)
+
+    def _nothing_to_say(self, name: str, ev: dict, key: str, why: str) -> None:
+        """After a second thought. The cooldown is lifted: the next one at this camera may be a stranger."""
+        self.last_fired.pop(key, None)
+        if JOURNAL:
+            JOURNAL.put('cooldown:' + key, 0)
+        self.told.pop(ev["camera_name"], None)
+        log.info("alert %s not spoken, %s camera: %s", name, ev["camera_name"], why)
+        TAP.add("hold", name, judgment.describe(ev), why)
+
     async def _think_first(self, rule: dict, name: str, ev: dict, plain: str, sms: Optional[dict],
-                           picture: Optional[asyncio.Future], sight: Optional[asyncio.Task] = None) -> None:
-        company = ""
+                           picture: Optional[asyncio.Future], sight: Optional[asyncio.Task] = None, key: str = "", judged: bool = True) -> None:
+        company, found, began = "", None, time.monotonic()
         if sight:                                       # what the picture shows, when that is known in time
             done, _ = await asyncio.wait({sight}, timeout=self.desk.sight.alert_wait_s)
             found = sight.result() if done and not sight.cancelled() and not sight.exception() else None
@@ -2428,7 +2448,28 @@ class Alerter:
                 ev, company = dict(ev, seen=found["text"]), found["company"]
             else:
                 self.told.pop(ev["camera_name"], None)      # a delivery that is recognized later is news
-        text = await self.judge.line(rule, ev, plain, picture)
+        if self._asks_who(rule, ev):
+            wait = 0 if self.empty_house(rule) or self.desk.known.is_night() else self.desk.known.wait_s - (time.monotonic() - began)
+            company, what, why = await self.desk.who_is_it(ev, found, wait)
+            if company and self._named_lately(company) and int((found or {}).get("people") or 0) <= 2:
+                return self._nothing_to_say(name, ev, key, "%s, which was said already" % company)
+            if not company and what == "quiet":
+                return self._nothing_to_say(name, ev, key, why)
+            if not company and what == "with":
+                last = self.last_fired.get(key + ":with")
+                if last and dt.datetime.now() - last < dt.timedelta(minutes=30):
+                    return self._nothing_to_say(name, ev, key, why + ", with somebody; said already")
+                self.last_fired[key + ":with"] = dt.datetime.now()
+                plain, judged = "Someone's with you at the %s camera." % (ev.get("camera_name") or "outdoor"), False
+        text = await self.judge.line(rule, ev, plain, picture) if judged else plain
+        company = company or (self.desk.sight.company_here(45) if self.desk and sight else "")       # recognized while the line was written
+        if company:
+            self.named[company] = dt.datetime.now()
+            for r in self.rules:                            # and not once more from the delivery rule
+                if r.get("kind") == "delivery":
+                    self.last_fired["%s:delivery:%s" % (r.get("name", r["kind"]), company)] = dt.datetime.now()
+        else:
+            self.told.pop(ev["camera_name"], None)
         if company and company.lower() not in text.lower():
             text += " It looks like %s." % company
         TAP.add("think", name, text if text != plain else "nothing to add")
@@ -3551,6 +3592,11 @@ def main() -> int:
                        help="then clean up and update the hosts (infrastructure.update), no reboots")
     hosts.add_argument("--dry-run", action="store_true", help="with --update: only say what would be done")
     hosts.add_argument("--only", action="append", metavar="NAME", help="with --update: only this host (repeatable)")
+    ca = sub.add_parser("cars", help="the cars that come here, by plate; give one a name: cars 1a2b3c UPS --company")
+    ca.add_argument("id", nargs="?", help="the id in the list")
+    ca.add_argument("name", nargs="?", help='what to call it; "" takes the name away')
+    ca.add_argument("--mine", action="store_true", help="the car of the first person in known.people: person alerts stay quiet for it")
+    ca.add_argument("--company", action="store_true", help="the regular truck of this delivery company")
     import campus
     campus.arguments(sub)
     mobile_pair = sub.add_parser('mobile-pair', help='issue a private iPhone pairing link')
@@ -3592,6 +3638,9 @@ def main() -> int:
         from companion import cli
         cli(args, JOURNAL, cfg.get('mobile') or {})
         return 0
+    if args.cmd == 'cars':
+        import sight
+        return sight.cars_command(args, JOURNAL, cfg)
     if args.cmd == 'run':
         JOURNAL.recover()
     if args.cmd in ('status', 'doctor', 'history', 'forecast', 'dashboard', 'replay', 'ack', 'snooze', 'quiet', 'lockdown'):

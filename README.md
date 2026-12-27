@@ -156,6 +156,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `presence` | is somebody home: phones to look for, the summary when you are back, which speakers are near what (section 6) |
 | `normal` | how much history makes something usual or unusual at a camera (section 6) |
 | `sight` | cameras whose pictures may be looked at, the model, limits per hour and day (section 6) |
+| `known` | the people a person alert stays quiet for: face, car, phone, and which access point is next to which camera (section 6) |
 | `lights` | the way out during a smoke alarm, and the lived-in lights (section 6) |
 | `cars` | the Tesla trip log, habits and reminders (section 6) |
 | `wildfire` | the wildfire plan: distances for "watch" and "get ready" (section 6) |
@@ -474,9 +475,29 @@ when you are back. A gateway camera gives its picture over MQTT; a camera on a s
   delivery company's name is blacked out. Every picture also gets a strip with a known word; if the reader doesn't find that word, it is
   blind, and nothing is sent. Plate-like words in the answer are removed as well.
 - **Known cars** (`sight.car_cameras`): Protect reads plates on its own console. Jarvis keeps only a keyed hash of them, and learns the
-  cars of the last four weeks at its first start, so your regulars are not strangers.
+  cars of the last four weeks at its first start, so your regulars are not strangers. `./jarvis cars` lists them. Give one a name:
+  `./jarvis cars 1a2b3c UPS --company` for the truck that always comes, so it is recognized even in the dark, or
+  `./jarvis cars 1a2b3c "Blue car" --mine` for your own.
+- **Plates of strangers**: with `sight.keep_unknown_plates_days`, the plate of a car that was never here before is kept that many days, on this
+  Mac only. `./jarvis cars` shows it; it is never sent, spoken or put on a display. Off by default.
+- **A second look**: a truck, or somebody with a box, without a company name gets one more picture a few seconds later.
 - **People** get a name only when you gave that face a name in Protect. The model is told never to describe looks or guess who it is.
 - It needs macOS and the Swift compiler (Xcode or its command line tools); the helper is built at its first use.
+
+### Known: is it you?
+
+A person alert with `known: quiet` has nothing to say about the people in `known.people` (`known.py`). Any one of these is a clue:
+
+- **their face**, when it has the same name in UniFi Protect (from the cameras in `sight.car_cameras`);
+- **their car**: a plate that you named with `--mine`, or a Tesla that just parked at home;
+- **their phone**, one device by its Wi-Fi address: it came back after at least `gone_minutes`, or it is on an access point next to that camera
+  (`near`). Next to a camera counts for that camera only, and not at night, when phones change access points by themselves.
+
+A face, a car or coming home counts for `quiet_minutes` on every camera, so somebody who comes alone in those minutes is not announced as a
+person; a car that was never here before still is. With more people in the picture than are known, you hear "Someone's with you". A delivery
+is always said, once per visit. By day an alert waits up to `wait_seconds` for a clue; at night, or with nobody home, it does not wait. Without
+a clue, or when the gateway does not answer, it speaks. Urgent alerts and the lockdown are never held back, and what was not said is in the log with
+its reason. The clues from phones need `presence`.
 
 ### Lights
 

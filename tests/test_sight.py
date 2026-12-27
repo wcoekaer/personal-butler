@@ -12,7 +12,7 @@ import sight
 from test_desk import Base as DeskBase
 from test_presence import Kept
 
-CFG = {"sight": {"enabled": True, "cameras": ["Gate", "Meadow"], "car_cameras": ["Gate"], "min_seconds": 90, "max_per_hour": 3, "car_wait_seconds": [0, 0]}}
+CFG = {"sight": {"enabled": True, "cameras": ["Gate", "Meadow"], "car_cameras": ["Gate"], "min_seconds": 90, "max_per_hour": 3, "car_wait_seconds": [0, 0], "second_look_seconds": 0}}
 PLATE = "7ABC123"
 
 
@@ -53,7 +53,9 @@ class Base(unittest.TestCase):
     def notice(self, ev):
         async def run():
             task = self.sight.notice(ev)
-            await asyncio.gather(*list(self.sight.tasks))
+            while self.sight.tasks:                        # one look can start another
+                await asyncio.gather(*list(self.sight.tasks))
+                await asyncio.sleep(0)
             return task.result() if task else None
         return asyncio.run(run())
 
@@ -165,6 +167,110 @@ class Plates(Base):
 
 
 @unittest.skipUnless(sys.platform == "darwin" and Path("/usr/bin/swiftc").exists(), "needs the recognition in macOS")
+class Regulars(Base):
+    """Names for cars, a second look, and the plates of strangers."""
+    CAR = dict(types=["vehicle"], event_id="abcdef123456")
+
+    def visit(self, **more):
+        self.events.clear()
+        self.notice(seen(**dict(self.CAR, **more)))
+        return self.kinds()
+
+    def name(self, *args, **more):
+        key = next(iter(self.kept.d[sight.CARS]))
+        return self.sight.cars.call(key[:6], *args, **more)
+
+    def test_the_regular_truck_of_a_company(self):
+        self.visit()
+        self.assertEqual(self.name("UPS", company=True), "")
+        self.now += 86400
+        self.assertIn("delivery", self.visit())
+        self.assertEqual(([e["company"] for e in self.events if e["kind"] == "delivery"], self.sight.company_here()), (["UPS"], "UPS"))
+        self.now += 300
+        self.assertEqual(self.sight.company_here(), "")
+
+    def test_our_own_car(self):
+        told = []
+        self.sight.on_own_car = lambda owner, car: told.append((owner, car))
+        self.visit()
+        self.name("Blue", "Sam")
+        self.now += 86400
+        self.visit()
+        self.assertEqual(told, [("Sam", "Blue")])
+        self.record["smartDetectTypes"] = ["person"]                      # parked, and somebody walks by
+        self.now += 86400
+        self.visit(types=["person"])
+        self.assertEqual(told, [("Sam", "Blue")])
+
+    def test_names_that_do_not_work(self):
+        self.visit()
+        self.assertIn("one of", self.name("Acme", company=True))
+        self.assertEqual(self.sight.cars.call("ffff00", "x"), "no car with that id")
+        self.assertEqual(self.sight.cars.call("", "x"), "no car with that id")
+        self.name("Blue", "Sam")
+        self.name("")                                                     # and taken away again
+        self.assertEqual(self.sight.cars.label({"plates": [PLATE]}), {})
+
+    def test_the_plate_of_a_stranger_only_when_asked_for(self):
+        self.visit()
+        self.assertNotIn(PLATE, json.dumps(self.kept.d))
+        self.kept.d.clear()
+        self.sight.cars.keep_days = 30
+        self.visit()
+        self.assertEqual([r["plate"] for r in self.sight.cars.strangers()], [PLATE])
+        self.assertNotIn(PLATE, json.dumps(self.events) + json.dumps([p for p, _ in self.sent]))
+        self.now += 31 * 86400
+        self.visit()
+        self.assertNotIn(PLATE, json.dumps(self.kept.d))                   # gone from the file as well
+
+    def test_without_that_setting_it_is_not_even_written(self):
+        self.sight.cars.keep({"plates": [PLATE], "looks": "a car"}, "Gate")
+        self.assertNotIn(sight.PLATES, self.kept.d)
+
+    def test_a_face_is_told_and_named_once(self):
+        told = []
+        self.sight.on_faces = told.append
+        self.record = {"metadata": {"detectedThumbnails": [{"type": "face", "group": {"matchedName": "Sam"}}]}}
+        self.visit(types=["person"])
+        self.assertEqual((told, self.kinds().count("sighting")), ([["Sam"]], 2))      # the picture, and the face
+
+    def test_a_plate_read_early_is_not_yet_a_stranger(self):
+        self.sight.wait, self.sight.sure_s, asked = [0.01, 0.01, 0.03], 0.04, []
+        first = record("8XYZ999")
+
+        async def event(eid):
+            asked.append(eid)
+            return first if len(asked) == 1 else record()
+        self.sight.event = event
+        self.sight.cars.keep_days = 30
+        self.visit()
+        self.assertEqual((len(asked), [r["plate"] for r in self.sight.cars.strangers()]), (3, [PLATE]))
+
+    def test_a_truck_without_a_name_gets_a_second_look(self):
+        self.sight.second_s, replies = 0.01, [answer(vehicles=[{"kind": "truck", "color": "brown"}], text="A truck."),
+                                              answer(vehicles=[{"kind": "truck", "color": "brown", "company": "UPS"}], text="A UPS truck.")]
+        self.sight.ask = lambda prompt, jpeg: replies.pop(0)
+        self.notice(seen(["vehicle"]))
+        self.assertEqual((self.kinds(), replies), (["sighting", "delivery"], []))
+
+    def test_an_ordinary_car_gets_one_look(self):
+        self.sight.second_s, self.reply = 0.01, answer(vehicles=[{"kind": "car", "color": "red"}], text="A red car.")
+        self.notice(seen(["vehicle"]))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_second_look_counts(self):
+        self.sight.second_s, self.sight.per_hour, self.reply = 0.01, 1, answer(vehicles=[{"kind": "van"}], text="A van.")
+        self.notice(seen(["vehicle"]))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_new_truck_of_a_company_is_not_a_stranger_too(self):
+        self.sight.truck = ("Amazon", self.now)
+        self.assertNotIn("unknown_car", self.visit())
+        self.sight.truck = ("", 0.0)
+        self.kept.d.pop(sight.CARS)
+        self.assertIn("unknown_car", self.visit())
+
+
 class OnThisMac(unittest.TestCase):
     """The real helper on a made-up picture: a gray field with plates of different sizes."""
 
@@ -194,7 +300,7 @@ class Alerts(DeskBase):
             if found:
                 alerter.submit({"kind": "delivery", "camera_name": "Gate", "device": "delivery:" + company, "company": company, "text": "x"})
             return {"text": "A driver with a box.", "company": company} if found else None
-        alerter.desk.sight = mock.Mock(notice=lambda ev: asyncio.ensure_future(look()), alert_wait_s=1)
+        alerter.desk.sight = mock.Mock(notice=lambda ev: asyncio.ensure_future(look()), alert_wait_s=1, company_here=lambda s=0: "")
         task = asyncio.ensure_future(alerter.run())
         await asyncio.sleep(0.01)
         alerter.submit(seen())

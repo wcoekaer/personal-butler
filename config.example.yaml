@@ -610,6 +610,14 @@ homekit:
   #   sensor: Garage Door Entry    # the sensor's name on the Protect recorder; leave it out for a button
   #   travel_seconds: 25           # how long the door takes; a second press is refused meanwhile
   #   port: 51827
+  # The AC outlets of a Cybertruck as an outlet in Apple Home. Needs cars.act.ssh and the car under `outlets` in the gate's settings
+  # (README, section 7).
+  # car_outlet:
+  #   enabled: true
+  #   name: Cybertruck Outlet
+  #   car: Rover                   # its name in the gate's settings
+  #   turns_on: cabin              # or cabin_and_bed
+  #   port: 51828
 
 # Lockdown: "Hey Siri, turn on Hearth Lockdown" locks every lock in Apple Home (never unlocks), checks the sensors
 # and watches until it is turned off. Needs the JarvisHome bridge app (README, section 7).

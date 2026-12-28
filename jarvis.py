@@ -3416,6 +3416,14 @@ async def scheduler(cfg: dict) -> None:
             else:
                 state_dir = Path(os.path.expanduser("~/Library/Application Support/jarvis"))
                 starts.append((lambda: garage.serve(cfg, FEEDS, state_dir), "garage door accessory"))
+        if (cfg["homekit"].get("car_outlet") or {}).get("enabled"):
+            import car_outlet
+            missing = car_outlet.problem(cfg)
+            if missing:
+                log.warning("the car's outlet is not in Apple Home: %s", missing)
+            else:
+                outlet_dir = Path(os.path.expanduser("~/Library/Application Support/jarvis"))
+                starts.append((lambda: car_outlet.serve(cfg, JOURNAL, outlet_dir), "car outlet accessory"))
         for start, what in starts:
             hk_task = asyncio.create_task(homekit_with_retry(start, what))
             hk_task.add_done_callback(lambda t, what=what: t.cancelled() or t.exception() and

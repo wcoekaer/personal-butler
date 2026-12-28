@@ -153,7 +153,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `scanner` | RF scanner box: Remote ID and RF drone detections (range, own-drone and vendor filters) |
 | `watchdog` | data sources that should keep reporting, and how long "quiet" is for each |
 | `vehicles` | Tesla checks: software update ready, tire pressure below recommended |
-| `homekit` | the Siri accessory: switches, setup code, acknowledgements, quiet mode; `garage_door` |
+| `homekit` | the Siri accessory: switches, setup code, acknowledgements, quiet mode; `garage_door`; `car_outlet` |
 | `email_reports` | email a briefing's audio (`to`, `broadcasts`, `format`) after it plays |
 | `infrastructure` | daily patch check of your servers over SSH, mailed each morning and shown on the HUD; with `update.enabled`, then cleans up and updates them (packages and Ksplice, never a reboot) and mails what was done (section 5) |
 | `sms` | text messages through ClickSend: alerts, or `everything` that is spoken (`to`, filters, cost guards; section 6) |
@@ -744,6 +744,18 @@ Without a sensor, leave `sensor` out: you get **Garage Button** instead, which o
 and says nothing about where the door is. In Apple Home it is a lock, because locks ask for an unlocked phone: "unlock" presses,
 and it locks itself again three seconds later. "Lock" does nothing, so Lockdown can't move the door with it. "Locked" says nothing about the garage;
 leave the button out of the lock list with `exclude: [Garage Button]` on the lock line in `mqtt.topics`.
+
+### The outlets of a Cybertruck
+
+`homekit.car_outlet` (`car_outlet.py`) puts a Cybertruck's AC outlets in Apple Home as an outlet you turn on and off. `turns_on` says which:
+`cabin`, or `cabin_and_bed`. It is an accessory of its own: Home app → Add Accessory → More options → **Cybertruck Outlet**; its setup code is in
+the log at the first start. It needs the gate of `cars.act` ([tools/car-gate](tools/car-gate/README.md)), with the car under `outlets` in the gate's settings.
+
+- Tesla doesn't publish this command. It can stop working with any update of the car.
+- The car doesn't say whether its outlets are on, so Apple Home shows the last order it took. It doesn't notice when you switch them in the car or
+  in the Tesla app, or when the car turns them off by itself.
+- An order can take most of a minute when the car sleeps. One that is refused (it is driving, its battery is below 25% and it isn't charging)
+  goes back in Apple Home, and the log says why.
 
 ### Your coding agents
 

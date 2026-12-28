@@ -37,8 +37,8 @@ class Fake:
 
 
 class Gate(unittest.TestCase):
-    def ask(self, car, do, mine=None, conf=None, **args):
-        return gate.serve(car, dict(args, do=do), {} if mine is None else mine, conf or {}, "2026-06-10")
+    def ask(self, fake, do, mine=None, conf=None, **args):
+        return gate.serve(fake, dict(args, do=do), {} if mine is None else mine, conf or {}, "2026-06-10")
 
     def test_it_locks_and_looks_whether_it_is_so(self):
         car = Fake()
@@ -60,7 +60,7 @@ class Gate(unittest.TestCase):
         for state in ({"gear": "D"}, {"gear": "R"}, {"gear": "N"}, {"gear": None, "speed": True}):
             for do in gate.ACTIONS:
                 car = Fake(**state)
-                out = self.ask(car, do, value="1 Main Street, Springfield" if do == "route" else 60 if do == "limit" else 10)
+                out = self.ask(car, do, conf={"outlets": ["Rover"]}, car="Rover", value={"route": "1 Main Street, Springfield", "limit": 60, "outlets": "off"}.get(do, 10))
                 self.assertEqual((out["ok"], out["why"], car.orders), (False, "it is driving", []))
 
     def test_not_with_somebody_or_an_animal_in_it(self):
@@ -114,6 +114,25 @@ class Gate(unittest.TestCase):
         car = Fake()
         self.assertTrue(self.ask(car, "route", value="1 Main Street, Springfield")["ok"])
         self.assertEqual(car.orders, [("route", "1 Main Street, Springfield")])
+
+    def test_outlets_only_for_the_cars_that_have_them(self):
+        conf = {"outlets": ["Rover"]}
+        for value in ("off", "cabin", "cabin_and_bed"):
+            car = Fake(inside=True)
+            self.assertTrue(self.ask(car, "outlets", conf=conf, car="Rover", value=value)["ok"])
+            self.assertEqual(car.orders, [("outlets", value)])
+            self.assertEqual(gate.ACTIONS["outlets"][1]({"value": value}), {"outlet_request": value})
+        for conf_, name, value in ((conf, "Other", "off"), (conf, None, "off"), ({}, "Rover", "off"), (conf, "Rover", "on"), (conf, "Rover", None), (conf, "Rover", ["off"])):
+            car = Fake()
+            with self.assertRaises(gate.Refused):
+                self.ask(car, "outlets", conf=conf_, car=name, value=value)
+            self.assertEqual(car.orders, [])
+
+    def test_outlets_stay_off_on_a_low_battery(self):
+        conf = {"outlets": ["Rover"]}
+        self.assertEqual(self.ask(Fake(soc=20), "outlets", conf=conf, car="Rover", value="cabin")["why"], "the battery is too low")
+        self.assertTrue(self.ask(Fake(soc=20), "outlets", conf=conf, car="Rover", value="off")["ok"])
+        self.assertTrue(self.ask(Fake(soc=20, charge="Charging"), "outlets", conf=conf, car="Rover", value="cabin")["ok"])
 
     def test_sentry_goes_off_only_when_it_was_turned_on_from_here(self):
         car, mine = Fake(sentry=True), {}

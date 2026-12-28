@@ -23,6 +23,7 @@ import urllib.request
 CONFIG, STATE_DIR = "/etc/jarvis-car.json", "/var/lib/jarvis-car"
 LOOK = "charge_state;climate_state;closures_state;drive_state;vehicle_state"
 WINDOWS = ("fd_window", "fp_window", "rd_window", "rp_window")
+OUTLETS = ("off", "cabin", "cabin_and_bed")
 ACTIONS = {
     "lock": ("door_lock", lambda a: {}),
     "close_windows": ("window_control", lambda a: {"command": "close"}),
@@ -36,6 +37,7 @@ ACTIONS = {
     "climate_off": ("auto_conditioning_stop", lambda a: {}),
     "route": ("navigation_request", lambda a: {"type": "share_ext_content_raw", "locale": "en-US", "timestamp_ms": int(time.time() * 1000),
                                                "value": {"android.intent.extra.TEXT": a["value"]}}),
+    "outlets": ("set_outlets", lambda a: {"outlet_request": a["value"]}),      # not published by Tesla: needs the changed proxy (README.md)
 }
 
 
@@ -109,6 +111,8 @@ def check(do: str, args: dict) -> None:
             raise Refused("%s has to be %d to %d" % (do, low, high))
     if do == "route" and not (isinstance(v, str) and 5 <= len(v) <= 200 and v.isprintable() and "://" not in v):
         raise Refused("that is not an address")
+    if do == "outlets" and v not in OUTLETS:
+        raise Refused("outlets has to be %s, %s or %s" % OUTLETS)
 
 
 def refuse(do: str, args: dict, s: dict, mine: dict) -> str:
@@ -125,7 +129,7 @@ def refuse(do: str, args: dict, s: dict, mine: dict) -> str:
         return "it is not plugged in"
     if do == "amps" and args["value"] > (s["amps_max"] or 0):
         return "more than this plug gives"
-    if do == "climate_on" and (s["soc"] or 0) < 25 and s["charge"] != "Charging":
+    if (do == "climate_on" or do == "outlets" and args["value"] != "off") and (s["soc"] or 0) < 25 and s["charge"] != "Charging":
         return "the battery is too low"
     if do == "sentry_off" and not mine.get("sentry"):
         return "Sentry Mode was not turned on from here"
@@ -143,6 +147,8 @@ def serve(car: Car, request: dict, mine: dict, conf: dict, today: str) -> dict:
     """One request. `mine` is what this gate remembers about this car; the caller keeps it."""
     do, args = request.get("do"), request
     check(do, args)
+    if do == "outlets" and request.get("car") not in conf.get("outlets", ()):
+        raise Refused("not a car with outlets")
     if mine.get("day") != today:
         mine.update(day=today, orders=0, wakes=0)
     s = car.look()
@@ -170,7 +176,7 @@ def serve(car: Car, request: dict, mine: dict, conf: dict, today: str) -> dict:
     car.order(do, args)
     if do == "sentry_on":
         mine["sentry"] = True
-    if do == "route":                                    # the car doesn't say where it was sent
+    if do in ("route", "outlets"):                       # the car doesn't say where it was sent, or whether its outlets are on
         return {"ok": True, "why": "", "state": s}
     for _ in range(5):                                   # its word is not enough: look whether it is so
         car.sleep(3)

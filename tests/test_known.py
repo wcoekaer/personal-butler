@@ -120,11 +120,38 @@ class Clues(unittest.TestCase):
         self.k.car("Sam", "Blue")                                      # two clues, still one person
         self.assertEqual([self.quiet(people=n) for n in (None, 0, 1, 2, 5)], ["quiet"] * 3 + ["with"] * 2)
 
+    def test_where_a_phone_is(self):
+        self.assertEqual(self.k.where(), "")
+        self.poll(phone("ap2", signal=-54), phone("ap1", mac="02:00:00:00:00:02", signal=-40))        # and a guest's
+        self.poll(phone("ap2", signal=-54))
+        self.assertIn("\n- Sam's phone is on the Wi-Fi access point Den AP since Monday 12:01 PM, strong signal", self.k.where())
+        self.assertNotIn("Street AP", self.k.where())
+        self.poll(phone("ap3", signal=-75))
+        self.assertIn("Barn AP since Monday 12:03 PM, weak signal", self.k.where())
+
+    def test_where_after_a_restart(self):
+        self.poll(phone("ap2"))
+        self.now += 600
+        self.k = self.make()
+        self.poll(phone("ap2"))
+        self.assertIn("Den AP since Monday 12:01 PM", self.k.where())
+
+    def test_where_is_not_told_from_old_news(self):
+        self.poll(phone("ap2"))
+        self.away(5)
+        self.assertIn("last seen 5 minutes ago", self.k.where())
+        self.away(15)
+        self.assertEqual(self.k.where(), "")                           # gone
+        self.poll(phone("ap2"))
+        self.now += known.BLIND_S + 1
+        self.assertEqual(self.k.where(), "")                           # the gateway does not answer
+
     def test_off(self):
         for off in ({"enabled": False}, {"people": []}):
             self.k = self.make(**off)
             self.k.faces(["Sam S"])
-            self.assertEqual(self.quiet(), "", off)
+            self.poll(phone("ap2"))
+            self.assertEqual((self.quiet(), self.k.where()), ("", ""), off)
 
 
 class Alerts(DeskBase):

@@ -11,6 +11,8 @@ and not at night, when a phone on the nightstand changes access points by itself
 
 In doubt it speaks: no clue, no answer from the gateway, a phone name that fits two devices, or more people in the picture than are known.
 Nothing here silences an urgent alert or a lockdown.
+
+The same phones answer "where am I?" (`where`): the access point says about which part of the house.
 """
 
 from __future__ import annotations
@@ -80,10 +82,31 @@ class Known:
             last, before = min(float(c.get("last_seen") or now), now), self.phones.get(p["name"])
             if before and not blind and last - before["last"] >= self.gone_s:
                 self.clue(p["name"], "phone came home", last)
-            self.phones[p["name"]] = {"last": max(last, (before or {}).get("last", 0)), "point": points.get(str(c.get("ap_mac") or ""), "")}
+            point, was = points.get(str(c.get("ap_mac") or ""), ""), before or {}
+            stayed = was.get("point") == point and last - was["last"] < self.gone_s
+            self.phones[p["name"]] = {"last": max(last, was.get("last", 0)), "point": point, "since": was.get("since", was["last"]) if stayed else last,
+                                      "signal": c.get("signal")}
         self.journal.put(KEY, self.phones)
 
     # --- the answer ----------------------------------------------------------------------------------------------
+    def where(self) -> str:
+        """For questions about now: the access point of each phone. Nothing when that is not known."""
+        now, out = self.clock(), ""
+        if not self.enabled or now - self.polled > BLIND_S:
+            return out
+        for p in self.people:
+            phone = self.phones.get(p["name"]) or {}
+            ago = now - phone.get("last", 0)
+            if not phone.get("point") or ago >= self.gone_s:
+                continue
+            signal = phone.get("signal")
+            out += "\n- %s's phone is on the Wi-Fi access point %s since %s" % (
+                p["name"], phone["point"], dt.datetime.fromtimestamp(phone.get("since", phone["last"])).strftime("%A %-I:%M %p"))
+            out += "" if signal is None else ", %s signal" % ("strong" if signal >= -60 else "fair" if signal >= -70 else "weak")
+            out += ", last seen %d minutes ago" % (ago // 60) if ago > FRESH_S else ""
+        return out + ("\n- (an access point covers an area, not one room, and a phone may keep an old one for some minutes, or lie there without its"
+                      " owner; say how sure that makes you)" if out else "")
+
     def is_night(self) -> bool:
         t, a, b = dt.datetime.fromtimestamp(self.clock()).time(), self.night_from, self.night_to
         return a <= t < b if a <= b else t >= a or t < b

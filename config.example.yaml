@@ -657,14 +657,15 @@ homekit:
 # mailed. Back home: a short summary of what happened. Gateway not readable: everything as if somebody were home.
 # presence:
 #   enabled: true
-#   phones: [iPhone]             # names or host names of phones, as UniFi lists them; any one of them counts
+#   phones: [iPhone]             # names, host names or Wi-Fi addresses of phones, as UniFi lists them; any one of them counts
 #   away_minutes: 15             # gone this long before the house counts as empty (phones sleep)
 #   catch_up: true
 #   catch_up_after_minutes: 45   # away at least this long
 #   catch_up_wait_seconds: 120   # time to come in first
 #   catch_up_from: "07:00"
 #   catch_up_to: "22:00"
-#   rooms:                       # which speakers are near an access point or a room with a light keypad; others: all speakers
+#   rooms:                       # which speakers are near an access point or a room with a light keypad; others: all speakers.
+#                                # With known.people only their phones count here, not a guest's
 #     Living Room: [LivingHP]
 #     Upstairs AP: [PrimaryHP]
 

@@ -73,6 +73,14 @@ class Asking(Base):
         self.assertEqual((d["text"], d["rows"]), ("All quiet.", []))
         self.assertIn("Ask me something", (await jarvis.DESK.ask(""))["text"])
 
+    async def test_where_am_i(self):
+        self.cfg["known"] = {"enabled": True, "people": [{"name": "Sam", "phones": ["02:00:00:00:00:01"]}]}
+        the, asked = self.make().desk, []
+        the.ask_model = lambda prompt: asked.append(prompt) or '{"answer": "Probably in the den.", "lines": []}'
+        the.known.on_clients([{"mac": "02:00:00:00:00:01", "ap_mac": "ap2"}], the.known.clock(), {"ap2": "Den AP"})
+        self.assertEqual((await the.ask("Where am I?"))["text"], "Probably in the den.")
+        self.assertIn("Sam's phone is on the Wi-Fi access point Den AP", asked[0])
+
     async def test_a_question_about_the_agents_goes_to_pandemonium(self):
         the = self.make().desk
         the.link = types.SimpleNamespace(enabled=True, needs=lambda: asyncio.sleep(0, ("Nothing needs you.", None)))

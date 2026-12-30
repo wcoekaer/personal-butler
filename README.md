@@ -453,12 +453,16 @@ calendar around now, and how often the same thing happened in a day. One short m
 
 With `presence.enabled`, Jarvis asks your UniFi gateway once a minute which clients are on the Wi-Fi (`presence.py`; read only, the
 same login as the network display's). One of `presence.phones` there means somebody is home; all of them gone for `away_minutes`
-means nobody is. A light button pressed on the wall counts as well (`feeds.lutron`).
+means nobody is. A light button pressed on the wall counts as well (`feeds.lutron`). iPhones often all show up as `iPhone`: name one by its
+Wi-Fi address and a guest's does not count. Then the house is also "empty" when only others are home.
 
 - **Nobody home:** only `urgent` alerts are spoken. Everything else is texted as before, and a briefing is mailed but not played.
 - **Back home:** after two minutes, one to three sentences about what happened in the meantime, if anything did.
 - **At home:** with `presence.rooms`, a normal alert plays only on the speakers near you: the room of the last light button of the
-  past half hour, else the access point your phone uses. A place that is not listed means all speakers.
+  past half hour, else the access point your phone uses. A place that is not listed means all speakers. With `known.people` only
+  their phones count for this, so a guest's phone never moves your alerts; without it, any of `presence.phones` does.
+- **"Where am I?"** (needs `known.people`): the answer comes from the access point your phone is on, since when, how strong the signal is, and
+  the last light button. It is an area, not a room: one access point covers several, and a phone may keep an old one for some minutes.
 - When the gateway can't be read, everything works as if somebody were home.
 
 ### What is normal
@@ -1235,8 +1239,8 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
   plates and other text blacked out on the Mac first; it asks the provider not to store it. Jarvis keeps the description, not the picture.
 - **Cars** (`cars`, off unless enabled): trips and charges are in the journal on the Mac, without places. They reach your LLM provider
   when you ask about them, and in the weekly recap. With `cars.act`, orders go to the car through Tesla. The gate never asks where a car is.
-- **Presence** (`presence`, off unless enabled): when somebody came home or left is in the journal on the Mac. It is not on the displays or
-  their remote pages. The summary for coming home is worded by your LLM provider from the events in between.
+- **Presence** (`presence`, off unless enabled): when somebody came home or left, and the last access point of the phones in `known.people`, are
+  in the journal on the Mac. They are not on the displays or their remote pages; with a question (`ask`) they go to your LLM provider. The summary for coming home is worded by your LLM provider from the events in between.
 - **Questions** (`ask`): the timeline of the time you ask about goes to your LLM provider with the question: camera
   and accessory names, doors, times and what was said, no pictures.
 - **Foresight** (`foresight`, off unless enabled): titles of your calendar entries and reminders of the next 18 hours go to your LLM

@@ -426,7 +426,7 @@ class Desk:
         if self.asking is None:
             self.asking = asyncio.Semaphore(2)
         async with self.asking:
-            state = state_text(self.snapshot(), self.gate.on) + self.presence.line() + self.cars.lines() + quake.line(self.quake)
+            state = state_text(self.snapshot(), self.gate.on) + self.presence.line() + self.known.where() + self.cars.lines() + quake.line(self.quake)
             d = await asyncio.to_thread(reconstruct.answer, question, self.j.JOURNAL, dt.datetime.now(), self.ask_model, self.persona,
                                         self.cfg.get("listener_name") or "Somebody", state)
         rows = [d["rows"][i - 1] for i in d["used"]] or d["rows"]

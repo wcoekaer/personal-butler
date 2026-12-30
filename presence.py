@@ -8,7 +8,7 @@ What it changes (jarvis.py, desk.py):
   - nobody home: nothing is played to an empty house, except what is urgent. Texts still go out;
   - back home: one short summary of what happened in the meantime;
   - somebody home: a normal alert plays near them, when `presence.rooms` says which speakers that is (rooms of light
-    keypads, and access points).
+    keypads, and access points). With `known.people` that is near their phones only, never near a guest's.
 
 When the gateway can't be read the answer is "unknown", and everything goes on as if somebody were home.
 """
@@ -40,6 +40,8 @@ class Presence:
         self.enabled = bool(c.get("enabled")) and bool(self.phones)
         self.away_s = 60 * float(c.get("away_minutes", 15))
         self.every = float(c.get("poll_seconds", 60))
+        known = cfg.get("known") or {}
+        self.mine = {str(m).strip().lower() for p in (known.get("people") or [] if known.get("enabled") else []) for m in p.get("phones") or []}
         self.rooms: Dict[str, List[str]] = {str(k).lower(): list(v or []) for k, v in (c.get("rooms") or {}).items()}
         self.journal, self.clock = journal, clock
         saved = (journal.get(KEY) if journal else None) or {}
@@ -47,7 +49,7 @@ class Presence:
         self.since: float = float(saved.get("since") or clock())          # when that began
         self.last_here: float = clock() if self.home else float(saved.get("last_here") or 0)    # a restart is no reason to call it empty
         self.read_at = 0.0                                                # when the gateway last answered
-        self.place = ""                                                   # the access point near them
+        self.place, self.place_at = "", 0.0                               # the access point near them, and when
         self.pressed = ("", 0.0)                                          # the room of the last light button, and when
         self.points: Dict[str, str] = {}                                  # access point address -> name
         self.points_at = 0.0
@@ -68,7 +70,11 @@ class Presence:
         """For questions about now."""
         s = self.state()
         since = dt.datetime.fromtimestamp(self.since).strftime("%A %-I:%M %p")
-        return "" if s == "unknown" else "\n- somebody is home (since %s)" % since if s == "home" else "\n- nobody is home (since %s)" % since
+        if s != "home":
+            return "" if s == "unknown" else "\n- nobody is home (since %s)" % since
+        room, at = self.pressed
+        button = "\n- the last light button pressed on a wall: %s, at %s" % (room, dt.datetime.fromtimestamp(at).strftime("%-I:%M %p"))
+        return "\n- somebody is home (since %s)" % since + (button if room and self.clock() - at < PRESSED_S else "")
 
     def away_for(self) -> float:
         """Seconds that nobody has been home; 0 when somebody is, or when that is unknown."""
@@ -79,7 +85,8 @@ class Presence:
         room, at = self.pressed
         near = None
         if self.state() == "home":
-            near = (self.rooms.get(room.lower()) if self.clock() - at < PRESSED_S else None) or self.rooms.get(self.place.lower())
+            near = (self.rooms.get(room.lower()) if self.clock() - at < PRESSED_S else None) or (
+                self.rooms.get(self.place.lower()) if self.clock() - self.place_at < self.away_s else None)
         return [s for s in normal if s in near] or list(normal) if near else list(normal)
 
     # --- what it goes by -------------------------------------------------------------------------------------
@@ -87,15 +94,19 @@ class Presence:
         """The gateway's list of clients."""
         now = self.clock()
         self.read_at = now
-        here = []
+        here, mine = [], []
         for c in clients:
-            names = {str(c.get(k) or "").strip().lower() for k in ("name", "hostname")}
+            names = {str(c.get(k) or "").strip().lower() for k in ("name", "hostname", "mac")} - {""}
             if names & self.phones and not c.get("is_wired"):
                 here.append((float(c.get("last_seen") or now), str(c.get("ap_mac") or "")))
+            if self.mine & names and not c.get("is_wired"):
+                mine.append((float(c.get("last_seen") or now), str(c.get("ap_mac") or "")))
+        near = mine if self.mine else here
+        if near:
+            last, point = max(near)
+            self.place, self.place_at = self.points.get(point, ""), min(last, now)
         if here:
-            last, point = max(here)
-            self.place = self.points.get(point, "")
-            self.here(min(last, now))
+            self.here(min(max(here)[0], now))
         elif self.home is None:
             self.last_here = self.last_here or now               # give them away_minutes before the first "away"
         self.settle()

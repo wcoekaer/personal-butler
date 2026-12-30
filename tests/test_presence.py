@@ -11,6 +11,7 @@ import presence
 from test_desk import Base as DeskBase
 
 CFG = {"presence": {"enabled": True, "phones": ["iPhone"], "away_minutes": 15, "rooms": {"Living AP": ["Den"], "Bedroom": ["Bedside"]}}}
+MINE = dict(CFG, known={"enabled": True, "people": [{"name": "Sam", "phones": ["02:00:00:00:00:01"]}]})
 PHONE = {"hostname": "iPhone", "ap_mac": "aa:bb:cc:00:00:01"}
 
 
@@ -30,9 +31,9 @@ class Home(unittest.TestCase):
         self.now, self.kept, self.changes = 1_000_000.0, Kept(), []
         self.p = self.make()
 
-    def make(self):
-        p = presence.Presence(CFG, self.kept, lambda: self.now)
-        p.points = {"aa:bb:cc:00:00:01": "Living AP"}
+    def make(self, cfg=CFG):
+        p = presence.Presence(cfg, self.kept, lambda: self.now)
+        p.points = {"aa:bb:cc:00:00:01": "Living AP", "aa:bb:cc:00:00:02": "Bedroom"}
         p.on_change.append(lambda home, began: self.changes.append((home, began)))
         return p
 
@@ -89,6 +90,35 @@ class Home(unittest.TestCase):
         self.assertEqual(self.p.speakers(["Den", "Bedside"]), ["Den", "Bedside"])
         self.later(1, PHONE)
         self.assertEqual(self.p.speakers(["Bedside"]), ["Bedside"])              # never silent because of it
+
+    def test_near_my_own_phone_and_not_a_guests(self):
+        self.p = self.make(MINE)
+        self.later(1, dict(PHONE, mac="02:00:00:00:00:01"), dict(PHONE, mac="02:00:00:00:00:02", ap_mac="aa:bb:cc:00:00:02"))
+        self.assertEqual((self.p.place, self.p.speakers(["Den", "Bedside"])), ("Living AP", ["Den"]))
+        guest = dict(PHONE, mac="02:00:00:00:00:02", ap_mac="aa:bb:cc:00:00:02")
+        self.later(5, guest)
+        self.assertEqual(self.p.speakers(["Den", "Bedside"]), ["Den"])            # my phone sleeps for a moment
+        self.later(11, guest)
+        self.assertEqual(self.p.state(), "home")                                 # the guest is still there
+        self.assertEqual(self.p.speakers(["Den", "Bedside"]), ["Den", "Bedside"])
+
+    def test_one_phone_by_its_address(self):
+        self.p = self.make({"presence": dict(CFG["presence"], phones=["02:00:00:00:00:01"])})
+        mine, guest = dict(PHONE, mac="02:00:00:00:00:01"), dict(PHONE, mac="02:00:00:00:00:02")
+        self.later(1, mine, guest)
+        self.assertEqual(self.p.state(), "home")
+        self.later(16, guest)
+        self.assertEqual(self.p.state(), "away")                                 # the guest's iPhone does not count
+        self.later(1, mine)
+        self.assertEqual(self.p.state(), "home")
+
+    def test_the_last_light_button_is_told(self):
+        self.later(1, PHONE)
+        self.assertNotIn("button", self.p.line())
+        self.p.button("Bedroom")
+        self.assertIn("\n- the last light button pressed on a wall: Bedroom, at ", self.p.line())
+        self.later(31, PHONE)
+        self.assertNotIn("button", self.p.line())
 
     def test_a_restart_does_not_empty_the_house(self):
         self.later(1, PHONE)

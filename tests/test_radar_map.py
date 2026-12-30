@@ -110,6 +110,16 @@ class GettingThePicture(WithDirectory):
         self.assertIn("bbox=%.1f,%.1f,%.1f,%.1f&bboxSR=3857&imageSR=3857" % box, web.urls[0])
         self.assertIn("size=768,768", web.urls[0])
 
+    def test_it_reaches_as_far_as_the_radar(self):
+        """One setting: the aircraft on the display, the rings and the picture."""
+        cfg = config()
+        cfg["feeds"]["low_aircraft"] = {"display_radius_miles": 8}
+        m, web = self.make(cfg)
+        m.ensure()
+        self.assertIn("bbox=%.1f,%.1f,%.1f,%.1f&" % radarmap.mercator_box(HOME["lat"], HOME["lng"], 8), web.urls[0])
+        self.assertIn("size=1536,1536", web.urls[0])                 # a takeover shows only the middle of it
+        self.assertEqual(m.info()["miles"], 8)
+
     def test_tells_the_display_what_it_shows(self):
         m, _ = self.make()
         self.assertIsNone(m.info())                    # nothing to show yet

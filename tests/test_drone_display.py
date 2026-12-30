@@ -42,5 +42,38 @@ class DroneSightings(unittest.TestCase):
         self.assertEqual(len(self.shown(sighting(4))), 1)
 
 
+class OtherTraffic(unittest.TestCase):
+    """What meets no alert rule: on the radar, in its own color."""
+
+    def setUp(self):
+        self.cfg = jarvis.load_config(ROOT / "config.example.yaml")
+        self.cfg["feeds"]["low_aircraft"]["display_radius_miles"] = 8
+        for name in ("AIRSPACE", "FEEDS", "SCANNER"):
+            self.addCleanup(setattr, jarvis, name, getattr(jarvis, name, None))
+        jarvis.AIRSPACE, jarvis.FEEDS, jarvis.SCANNER = None, {}, None
+
+    def air(self, *nearby):
+        state = {"nearby": list(nearby), "nearby_at": NOW.isoformat()}
+        jarvis.FEEDS = {"low_aircraft": SimpleNamespace(interval=30, cfg=self.cfg["feeds"]["low_aircraft"], state=state, lines=lambda now: [])}
+        return hud.build_status(jarvis, self.cfg, NOW)["airspace"]
+
+    def test_radius_and_exact_direction(self):
+        air = self.air({"id": "a1", "label": "N1", "miles": 7.2, "dir": "north", "deg": 11, "agl": 30000})
+        self.assertEqual(air["radius"], 8)
+        self.assertEqual([(n["miles"], n["deg"]) for n in air["nearby"]], [(7.2, 11)])
+
+    def test_the_owners_drone_and_an_announced_one_are_not_repeated(self):
+        self.cfg["airspace"]["ignore_serials"] = ["1668EXAMPLE0001"]
+        jarvis.AIRSPACE = SimpleNamespace(sensor_state="online", sightings=[sighting(5)])
+        drone = {"miles": 0.4, "dir": "south", "deg": 180, "agl": 200, "drone": True}
+        air = self.air(dict(drone, id="rid-1668example0001"), dict(drone, id="rid-1581F4XFC23400D1"), dict(drone, id="rid-OTHER", miles=6.0))
+        self.assertEqual([n["miles"] for n in air["nearby"]], [6.0])
+        self.assertEqual(len(air["drones"]), 1)
+
+    def test_a_drone_the_scanner_hears_beyond_the_alert_radius(self):
+        jarvis.SCANNER = SimpleNamespace(hud_state=lambda: {}, connected=True, last_seen=lambda key: None, beyond=lambda: [{"id": "X1", "miles": 3.1, "dir": "west", "deg": 270, "drone": True}])
+        self.assertEqual([(n["miles"], n["drone"]) for n in self.air()["nearby"]], [(3.1, True)])
+
+
 if __name__ == "__main__":
     unittest.main()

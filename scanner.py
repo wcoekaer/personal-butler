@@ -45,11 +45,15 @@ def _miles(lat1, lng1, lat2, lng2):
     return 2 * r * math.asin(math.sqrt(a))
 
 
-def _bearing_word(lat1, lng1, lat2, lng2):
+def _bearing(lat1, lng1, lat2, lng2):
     y = math.sin(math.radians(lng2 - lng1)) * math.cos(math.radians(lat2))
     x = (math.cos(math.radians(lat1)) * math.sin(math.radians(lat2))
          - math.sin(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.cos(math.radians(lng2 - lng1)))
-    deg = (math.degrees(math.atan2(y, x)) + 360) % 360
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def _bearing_word(lat1, lng1, lat2, lng2):
+    deg = _bearing(lat1, lng1, lat2, lng2)
     return ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][int((deg + 22.5) // 45) % 8]
 
 
@@ -100,6 +104,7 @@ class ScannerFeed:
         self.rf: dict = {}
         self.wifi: dict = {}
         self.detections = collections.deque(maxlen=100)     # drone-like detections, never own drone
+        self.far: Dict[str, dict] = {}                     # drones beyond max_miles, for the radar only: id -> last position
         self.own_until = 0.0                               # own drone in the air until (epoch)
         self.verdict_seen: Dict[str, float] = {}           # rate limit for journaled RF verdicts
 
@@ -179,12 +184,16 @@ class ScannerFeed:
             self.own_until = now + self.ignore_hold_s
             return
         lat, lon = d.get("lat"), d.get("lon")
-        miles = bearing = None
+        miles = bearing = deg = None
         if isinstance(lat, (int, float)) and isinstance(lon, (int, float)) and (lat or lon) and self.home:
             miles = _miles(self.home[0], self.home[1], lat, lon)
             bearing = _bearing_word(self.home[0], self.home[1], lat, lon) if miles >= 0.05 else None
-        if miles is not None and miles > self.max_miles:
-            return
+            deg = round(_bearing(self.home[0], self.home[1], lat, lon)) % 360
+        with self.lock:
+            self.far.pop(uas_id, None)
+            if miles is not None and miles > self.max_miles:
+                self.far[uas_id] = {"at": now, "id": uas_id, "miles": miles, "dir": bearing, "deg": deg, "drone": True}
+                return
         maker = MAKERS.get(uas_id[:4], "")
         with self.lock:
             self.detections.append({"at": now, "kind": "rid", "id": uas_id, "via": via,
@@ -199,7 +208,7 @@ class ScannerFeed:
         model = maker or "unidentified"
         ev = {"kind": "scanner_drone", "device": uas_id, "serial": uas_id, "model": model,
               "drone": ("a %s drone" % maker) if maker else "an unidentified drone",
-              "via": via, "where": where, "miles": miles, "dir": bearing or "",
+              "via": via, "where": where, "miles": miles, "dir": bearing or "", "deg": deg,
               "distance": ("%.1f miles" % miles) if miles is not None else "an unknown distance",
               "near": "the house"}
         if self.monitor is not None:
@@ -251,6 +260,13 @@ class ScannerFeed:
         log.info("event: %s", ev)
         for listener in self.listeners:
             listener(ev)
+
+    def beyond(self, now: Optional[float] = None) -> List[dict]:
+        """Drones heard in the last two minutes that are too far away for an alert."""
+        now = time.time() if now is None else now
+        with self.lock:
+            self.far = {k: v for k, v in self.far.items() if now - v["at"] <= 120}
+            return [dict(v) for v in self.far.values()]
 
     # --- HUD -----------------------------------------------------------------------
     def hud_state(self, now: Optional[float] = None) -> dict:

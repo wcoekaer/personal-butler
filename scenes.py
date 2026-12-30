@@ -72,7 +72,7 @@ def scene_for(ev: dict, text: str, kinds=None) -> Optional[dict]:
     if kind == "safety" and ev.get("characteristic"):
         title = str(ev["characteristic"]).replace(" Detected", "") + " alarm"
     scene = {"kind": kind, "panel": panel, "level": level, "title": ev.get("title") or title, "text": text}
-    for key in ("miles", "dir", "model", "mag", "place", "room", "accessory"):
+    for key in ("miles", "dir", "deg", "model", "mag", "place", "room", "accessory"):
         if ev.get(key) not in (None, ""):
             scene[key] = ev[key]
     if ev.get("camera_name"):

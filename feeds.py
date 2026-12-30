@@ -46,11 +46,16 @@ def miles_between(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * 3958.8 * math.asin(math.sqrt(a))
 
 
-def bearing_word(lat1: float, lng1: float, lat2: float, lng2: float) -> str:
+def bearing_deg(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Degrees clockwise from north, 0 to 360."""
     y = math.sin(math.radians(lng2 - lng1)) * math.cos(math.radians(lat2))
     x = (math.cos(math.radians(lat1)) * math.sin(math.radians(lat2))
          - math.sin(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.cos(math.radians(lng2 - lng1)))
-    deg = (math.degrees(math.atan2(y, x)) + 360) % 360
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+
+def bearing_word(lat1: float, lng1: float, lat2: float, lng2: float) -> str:
+    deg = bearing_deg(lat1, lng1, lat2, lng2)
     return ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][int((deg + 22.5) // 45) % 8]
 
 
@@ -193,6 +198,9 @@ class Feed:
 
     def direction(self, lat: float, lng: float) -> str:
         return bearing_word(self.home[0], self.home[1], lat, lng)
+
+    def bearing(self, lat: float, lng: float) -> int:
+        return round(bearing_deg(self.home[0], self.home[1], lat, lng)) % 360
 
     async def poll(self, session) -> None:
         raise NotImplementedError
@@ -605,11 +613,19 @@ class LowAircraft(Feed):
     the pressure altitude is used as reported."""
 
     name = "low_aircraft"
+    NOT_FLYING = ("ground_vehicle", "bodycam", "dashcam")        # also in the airspace server's list of targets
     METAR_URL = "https://aviationweather.gov/api/data/metar?ids=%s&format=json"
 
     def __init__(self, cfg: dict, home: Tuple[float, float]):
         super().__init__(cfg, home)
         self.terrain = Terrain(STATE_DIR / "terrain") if cfg.get("terrain", True) else None
+
+    def flying(self, t: dict, agl: Optional[float]) -> bool:
+        """For the display only. The server's list does not say what is on the ground, so slow and low (or slow without a height) is."""
+        if t.get("on_ground") or (t.get("vehicle_type") or "").lower() in self.NOT_FLYING:
+            return False
+        speed = t.get("speed_kts")
+        return speed is None or float(speed) >= 35 or (agl is not None and agl >= 150)
 
     async def altimeter_hpa(self, session) -> Optional[float]:
         """The newest altimeter setting among `altimeter_stations`, refreshed every 10 minutes;
@@ -645,12 +661,13 @@ class LowAircraft(Feed):
         ceiling = float(self.cfg.get("max_altitude_ft_agl", 1500))
         home_ground = float(self.cfg.get("home_elevation_ft", 820))   # used where terrain is unknown
         linger = float(self.cfg.get("linger_minutes", 5))
-        # display-only tier: shown on the HUD radar (orange), never announced
+        # display-only tier: shown on the HUD radar (green), never announced; at any height unless a ceiling is set
         show_radius = float(self.cfg.get("display_radius_miles", 3))
-        show_ceiling = float(self.cfg.get("display_max_altitude_ft_agl", 4000))
+        show_ceiling = float(self.cfg.get("display_max_altitude_ft_agl") or math.inf)
         altimeter = await self.altimeter_hpa(session)
         if self.terrain:
-            reach = max(radius, show_radius) / 69.0   # the tiles under the whole radar area
+            # the tiles under the area where the height decides something
+            reach = (radius if math.isinf(show_ceiling) else max(radius, show_radius)) / 69.0
             for dlat in (-reach, reach):
                 for dlng in (-reach, reach):
                     await self.terrain.ensure(session, self.home[0] + dlat,
@@ -659,26 +676,36 @@ class LowAircraft(Feed):
         tracks: Dict[str, dict] = self.state.get("tracks", {})
         seen_now = set()
         nearby = []
+
+        def show(t, miles, agl, label, heli=False, drone=False):
+            if miles <= show_radius and (agl is None or agl <= show_ceiling) and (drone or self.flying(t, agl)):
+                nearby.append({"id": str(t.get("vehicle_id")), "label": label, "heli": heli, "drone": drone, "miles": round(miles, 1),
+                               "agl": None if agl is None else int(agl), "dir": self.direction(t["latitude"], t["longitude"]),
+                               "deg": self.bearing(t["latitude"], t["longitude"])})
+
         for t in data.get("targets", []):
             proto = (t.get("source_protocol") or "").lower()
-            if "remote" in proto or t.get("latitude") is None or t.get("altitude_ft") is None:
-                continue  # drones are handled by the airspace drone monitor
+            if t.get("latitude") is None or t.get("longitude") is None:
+                continue
             miles = self.distance(t["latitude"], t["longitude"])
+            if "remote" in proto or t.get("altitude_ft") is None:
+                # announcing drones is up to the airspace drone monitor, and without a height nothing is low
+                drone = "remote" in proto
+                show(t, miles, None, t.get("callsign") or ("drone" if drone else "aircraft"), drone=drone)
+                continue
             ground = self.terrain.elevation_ft(t["latitude"], t["longitude"]) if self.terrain else None
             agl = true_altitude_ft(float(t["altitude_ft"]), altimeter) - (home_ground if ground is None else ground)
             vtype = (t.get("vehicle_type") or "aircraft").lower()
             heli = "heli" in vtype or "rotor" in vtype
             label = t.get("callsign") or ("helicopter" if heli else "aircraft")
             if miles > radius or agl > ceiling:
-                if miles <= show_radius and agl <= show_ceiling and not t.get("on_ground"):
-                    nearby.append({"label": label, "heli": heli, "miles": round(miles, 1), "agl": int(agl),
-                                   "dir": self.direction(t["latitude"], t["longitude"])})
+                show(t, miles, agl, label, heli, drone=vtype == "drone")
                 continue
             vid = str(t.get("vehicle_id"))
             seen_now.add(vid)
             tr = tracks.get(vid) or {"first": now.isoformat(), "announced": None, "loiter_announced": None}
             tr.update(last=now.isoformat(), label=label, heli=heli, miles=round(miles, 1), agl=int(agl),
-                      dir=self.direction(t["latitude"], t["longitude"]))
+                      dir=self.direction(t["latitude"], t["longitude"]), deg=self.bearing(t["latitude"], t["longitude"]))
             tracks[vid] = tr
             kind_word = "helicopter" if heli else "aircraft"
             if not tr["announced"]:
@@ -688,13 +715,13 @@ class LowAircraft(Feed):
                      "miles": round(miles, 1), "dir": tr["dir"]})
                 self.emit({"kind": "low_aircraft", "aircraft": kind_word, "callsign": str(t.get("callsign") or ""),
                            "altitude": "%d feet" % max(0, round(agl, -2)), "distance": "%.1f miles" % miles,
-                           "direction": tr["dir"], "miles": miles})
+                           "direction": tr["dir"], "miles": miles, "deg": tr["deg"]})
             elif (heli and not tr["loiter_announced"]
                   and now - dt.datetime.fromisoformat(tr["first"]) >= dt.timedelta(minutes=linger)):
                 tr["loiter_announced"] = now.isoformat()
                 self.emit({"kind": "aircraft_loiter", "aircraft": kind_word, "callsign": str(t.get("callsign") or ""),
                            "minutes": str(int(linger)), "direction": tr["dir"]})
-        self.state["nearby"] = sorted(nearby, key=lambda x: x["miles"])[:20]
+        self.state["nearby"] = sorted(nearby, key=lambda x: x["miles"])[:150]
         self.state["nearby_at"] = now.isoformat()
         # forget aircraft that left 30+ minutes ago (a later return is a new sighting)
         cutoff = now - dt.timedelta(minutes=30)

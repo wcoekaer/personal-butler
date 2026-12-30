@@ -25,6 +25,7 @@ from pathlib import Path
 import time
 from typing import Dict, List, Optional
 
+import radarmap
 import scenes
 from tap import TAP
 
@@ -348,8 +349,10 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
 
     # --- airspace ----------------------------------------------------------------------
     def airspace():
-        out = {"drones": [], "aircraft": [], "tfrs": []}
+        radius = radarmap.radar_miles(cfg)
+        out = {"drones": [], "aircraft": [], "tfrs": [], "radius": int(radius) if radius == int(radius) else radius}
         a = getattr(j, "AIRSPACE", None)
+        known = [str(x).upper() for x in (cfg.get("airspace") or {}).get("ignore_serials") or []]     # not shown as other traffic
         if a:
             out["sensor"] = a.sensor_state
             # A sighting is on show as long as the other alerts (camera pictures: 30
@@ -359,9 +362,10 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
             for x in a.sightings[::-1]:
                 t = dt.datetime.fromisoformat(x["at"]).astimezone().replace(tzinfo=None)
                 if t >= cutoff:
+                    known.append(str(x.get("serial") or "").upper())
                     out["drones"].append({"at": t.strftime("%-I:%M %p"), "model": x["model"],
                                           "distance": x["distance"], "near": x["near"],
-                                          "miles": x.get("miles"), "dir": x.get("dir"),
+                                          "miles": x.get("miles"), "dir": x.get("dir"), "deg": x.get("deg"),
                                           # radar dot only while the sighting is recent
                                           "recent": now - t <= dt.timedelta(minutes=15)})
             out["drones"] = out["drones"][:6]
@@ -378,14 +382,19 @@ def build_status(j, cfg: dict, now: Optional[dt.datetime] = None) -> dict:
                 if now - dt.datetime.fromisoformat(tr["last"]) <= live_for:
                     live.append({"at": dt.datetime.fromisoformat(tr["first"]).strftime("%-I:%M %p"),
                                  "what": "helicopter" if tr.get("heli") else tr.get("label", "aircraft"),
-                                 "agl": tr.get("agl"), "miles": tr.get("miles"), "dir": tr.get("dir")})
+                                 "agl": tr.get("agl"), "miles": tr.get("miles"), "dir": tr.get("dir"), "deg": tr.get("deg")})
             out["aircraft"] = sorted(live, key=lambda x: x["miles"] if x["miles"] is not None else 99)[:5]
-            # display-only tier (orange radar dots, never announced): current snapshot only
+            # display-only tier (green radar dots, never announced): current snapshot only
             at = la.state.get("nearby_at")
             if at and now - dt.datetime.fromisoformat(at) <= live_for:
-                out["nearby"] = [{"miles": n["miles"], "dir": n["dir"], "agl": n["agl"]}
-                                 for n in la.state.get("nearby", [])]
-                out["nearby_ceiling"] = int(float(la.cfg.get("display_max_altitude_ft_agl", 4000)))
+                out["nearby"] = list(la.state.get("nearby", []))
+        sc = getattr(j, "SCANNER", None)
+        if sc:
+            out["nearby"] = out.get("nearby", []) + sc.beyond()
+        known = [k for k in known if k]
+        out["nearby"] = [{"miles": round(n["miles"], 1), "dir": n["dir"], "deg": n.get("deg"), "agl": n.get("agl"), "drone": bool(n.get("drone"))}
+                         for n in out.get("nearby", [])
+                         if n["miles"] <= radius and not any(k in str(n.get("id") or "").upper() for k in known)]
         fr = feeds.get("flight_restrictions")
         if fr:
             out["tfrs"] = [{"type": f["type"].upper(), "inside": f["inside"], "miles": f["miles"], "uas": f["uas"]}

@@ -105,17 +105,17 @@ window.Scene = (function () {
   function rings(g, r, col, n) { g.strokeStyle = rgba("#6ed6ff", .34); g.lineWidth = r / 260; for (var i = 1; i <= n; i++) { g.beginPath(); g.arc(0, 0, r * i / n, 0, 7); g.stroke(); }
     g.beginPath(); g.moveTo(-r, 0); g.lineTo(r, 0); g.moveTo(0, -r); g.lineTo(0, r); g.stroke(); }
   function radar(g, r, spin, col) {
-    var far = Math.max(3, Math.ceil((on.miles || 0) * 1.25)), at = function (m, dir) { var a = ((DIRS[dir] || 0) - 90) * Math.PI / 180, q = Math.min(m, far) / far * r; return [q * Math.cos(a), q * Math.sin(a)]; };
+    var far = Math.max(3, Math.ceil((on.miles || 0) * 1.25)), at = function (m, dir, deg) { var a = ((deg != null ? deg : DIRS[dir] || 0) - 90) * Math.PI / 180, q = Math.min(m, far) / far * r; return [q * Math.cos(a), q * Math.sin(a)]; };
     g.fillStyle = "#03101a"; g.fillRect(-r, -r, 2 * r, 2 * r);
     if (map) { var m = r * map.miles / far; g.globalAlpha = .8; g.drawImage(map.img, -m, -m, 2 * m, 2 * m); g.globalAlpha = 1; g.fillStyle = "rgba(2,16,28,.38)"; g.fillRect(-r, -r, 2 * r, 2 * r); }
     rings(g, r, col, 3);
     var ang = spin * 1.9 - Math.PI / 2;
     for (var k = 0; k < 40; k++) { g.fillStyle = "rgba(110,214,255," + (.2 * (1 - k / 40)).toFixed(3) + ")"; g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, r, ang - (k + 1) * .03, ang - k * .03); g.closePath(); g.fill(); }
     text(g, "N", 0, -r * .92, r * .075, "#dcf5ff"); text(g, far + " mi", r * .86, -r * .05, r * .055, "#dcf5ff", 500);
-    [["nearby", "#ff7a2f"], ["aircraft", "#ff5a52"], ["drones", "#ffb547"]].forEach(function (z) { ((data.air || {})[z[0]] || []).forEach(function (b) {
-      if (b.miles == null || !b.dir || b.recent === false) return; var q = at(b.miles, b.dir); g.fillStyle = z[1]; g.beginPath(); g.arc(q[0], q[1], r * .018, 0, 7); g.fill(); }); });
+    [["nearby", "#5ff0b0"], ["aircraft", "#ff5a52"], ["drones", "#ffb547"]].forEach(function (z) { ((data.air || {})[z[0]] || []).forEach(function (b) {
+      if (b.miles == null || b.miles > far || (!b.dir && b.deg == null) || b.recent === false) return; var q = at(b.miles, b.dir, b.deg); g.fillStyle = z[1]; g.beginPath(); g.arc(q[0], q[1], r * .018, 0, 7); g.fill(); }); });
     g.fillStyle = "#6ed6ff"; g.beginPath(); g.arc(0, 0, r * .016, 0, 7); g.fill();
-    if (on.miles != null && on.dir) { var p = at(on.miles, on.dir), beat = still ? .3 : spin * 1.1 % 1, s = r * .075;   // what this is about: marked, and tied to the house
+    if (on.miles != null && on.dir) { var p = at(on.miles, on.dir, on.deg), beat = still ? .3 : spin * 1.1 % 1, s = r * .075;   // what this is about: marked, and tied to the house
       g.strokeStyle = rgba(col, .8); g.lineWidth = r / 160; g.setLineDash([r * .02, r * .02]); g.beginPath(); g.moveTo(0, 0); g.lineTo(p[0], p[1]); g.stroke(); g.setLineDash([]);
       g.fillStyle = col; g.beginPath(); g.arc(p[0], p[1], r * .028, 0, 7); g.fill();
       g.strokeStyle = rgba(col, 1 - beat); g.lineWidth = r / 110; g.beginPath(); g.arc(p[0], p[1], r * (.03 + beat * .14), 0, 7); g.stroke();

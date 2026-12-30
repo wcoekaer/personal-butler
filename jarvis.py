@@ -2720,12 +2720,13 @@ class AirspaceMonitor:
             # shared with the RF scanner box: one flight is announced once, by whichever hears it first
             unclaimed = fresh and DRONE_REGISTRY.observe(serial, seen.timestamp(), self.gap.total_seconds())
             if fresh and new_flight and unclaimed:
-                miles, bearing = None, None
+                miles, bearing, deg = None, None, None
                 if slat is not None and d.get("last_lat") is not None:
                     miles = distance_miles(slat, slng, d["last_lat"], d["last_lng"])
                     bearing = feedmod.bearing_word(slat, slng, d["last_lat"], d["last_lng"])
+                    deg = round(feedmod.bearing_deg(slat, slng, d["last_lat"], d["last_lng"])) % 360
                 model = " ".join(x for x in (d.get("manufacturer"), d.get("model")) if x) or "unidentified"
-                ev = {"kind": "drone", "serial": serial, "model": model, "miles": miles, "dir": bearing or "",
+                ev = {"kind": "drone", "serial": serial, "model": model, "miles": miles, "dir": bearing or "", "deg": deg,
                       "distance": ("%.1f miles" % miles) if miles is not None else "an unknown distance",
                       "near": spoken_place(d.get("last_address")) or "the area",
                       "operator_near": spoken_place(d.get("last_op_address")),

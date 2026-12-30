@@ -990,10 +990,12 @@ It shows:
 - the battery core with solar, house and battery flows and a 24-hour energy trace
 - weather and indoor and outdoor air
 - network and WAN status, and under it the servers from the daily patch check, worst first
-- an airspace radar with drones (amber: a sighting stays listed for `airspace.display_minutes`,
-  30 by default, with its radar dot for the first 15), low aircraft that are announced (red: within
-  `feeds.low_aircraft.radius_miles` and below `max_altitude_ft_agl`), and other aircraft within
-  `display_radius_miles` below `display_max_altitude_ft_agl` (orange, shown only, never announced);
+- an airspace radar that reaches `feeds.low_aircraft.display_radius_miles`. In warning colors only what
+  meets an alert rule: drones (amber: a sighting stays listed for `airspace.display_minutes`, 30 by
+  default, with its radar dot for the first 15) and low aircraft (red: within `radius_miles` and below
+  `max_altitude_ft_agl`). Everything else in the air is green, shown only and never announced: aircraft at
+  any height (or below `display_max_altitude_ft_agl`, if set) and drones too far away for an alert. What
+  stands on the ground and your own drone are left out;
   heights are above the ground under each aircraft, from its pressure altitude corrected with a
   nearby airport's altimeter setting (`altimeter_stations`) and SRTM terrain (`terrain`);
   optionally over a soft satellite picture of the area
@@ -1023,9 +1025,9 @@ Configure it under `hud:` in `config.yaml`.
   (`volume`), which dips to `duck` while Jarvis speaks. The choice is remembered per display.
   With `publish: true` the remote page gets it too, encrypted like the voice audio.
 - **Satellite picture under the radar:** with `hud.radar_map.enabled`, the airspace radar lies
-  over a soft satellite picture of the surroundings: north up, centered on `feeds.home`, 3 miles
-  from the center to the rim, like the radar. Jarvis fetches it once (again only when the home
-  or the source changes) and keeps it under `~/Library/Caches/jarvis`. The display grays, dims
+  over a soft satellite picture of the surroundings: north up, centered on `feeds.home`, as
+  far from the center to the rim as the radar. Jarvis fetches it once (again only when the home, the
+  radius or the source changes) and keeps it under `~/Library/Caches/jarvis`. The display grays, dims
   and tints it; `opacity` (0 to 1, default 0.65) sets how strongly it shows. The default source
   is USGS The National Map orthoimagery: public domain, no key, United States only. Elsewhere,
   set `source` to any service that exports an image for a Web Mercator bounding box, and

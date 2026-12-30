@@ -397,8 +397,8 @@ feeds:
     terrain: true              # download the SRTM tile(s) around home once (~6.5 MB each)
     home_elevation_ft: 820     # the ground wherever terrain is off or unavailable
     linger_minutes: 5          # a helicopter staying this long is announced as circling
-    display_radius_miles: 3    # HUD radar only (orange dots, never announced): other aircraft
-    display_max_altitude_ft_agl: 4000   # within this range and below this height above ground
+    display_radius_miles: 8    # the radar on the HUD reaches this far; everything in the air is on it (green, never announced)
+    # display_max_altitude_ft_agl: 4000   # leave out what is higher above the ground than this; without it, any height
 
 # Traffic from 511.org open data (TRAFFIC_API_KEY in .env). Terms: 511 Data
 # Disseminator Agreement. Limit is 60 requests/hour per token; this polls ~15/h
@@ -502,7 +502,7 @@ hud:
   #   volume: 0.15              # 0-1
   #   duck: 0.25                # fraction of that volume while Jarvis speaks
   #   publish: true             # also to the remote page, encrypted like the voice audio
-  # radar_map:                 # a soft satellite picture under the airspace radar: north up, 3 miles to the rim
+  # radar_map:                 # a soft satellite picture under the airspace radar: north up, as far as feeds.low_aircraft.display_radius_miles
   #   enabled: true            # fetched once for feeds.home (the service learns that location) and cached
   #   opacity: 0.65            # 0-1: how strongly it shows under the radar
   #   # Default source: USGS The National Map orthoimagery (public domain, no key, United States only).

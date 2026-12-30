@@ -69,6 +69,15 @@ class ScannerFeedTests(unittest.TestCase):
         self.assertEqual(kinds, [("scanner_drone", "Wi-Fi Remote ID"), ("scanner_rf_drone", "Wi-Fi: wifi drone ssid")])
         self.assertEqual(self.events[0]["drone"], "an unidentified drone")
 
+    def test_a_drone_beyond_the_alert_radius_is_only_for_the_radar(self):
+        self.send("rid/drones", {"uas_id": "1581FAR", "lat": 37.05, "lon": -122.00})
+        self.send("rid/drones", {"uas_id": OWN, "lat": 37.05, "lon": -122.00})
+        self.assertEqual((self.events, self.monitor.sightings, list(self.feed.detections)), ([], [], []))
+        now = time.time()
+        self.assertEqual([(d["id"], round(d["miles"], 1), d["dir"], d["deg"], d["drone"]) for d in self.feed.beyond(now)],
+                         [("1581FAR", 3.5, "north", 0, True)])
+        self.assertEqual(self.feed.beyond(now + 180), [])              # not heard any more
+
     def test_far_drone_ignored_and_rf_verdict_rate_limited(self):
         self.send("rid/drones", {"uas_id": "1581FAR", "lat": 37.15, "lon": -122.00})
         rf = {"active_tracks": 41, "any_drone_detected": True,

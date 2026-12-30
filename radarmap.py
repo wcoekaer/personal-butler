@@ -30,7 +30,11 @@ log = logging.getLogger("jarvis.radarmap")
 
 EARTH = 6378137.0        # radius of the Web Mercator sphere, metres
 MILE = 1609.344
-RADAR_MILES = 3          # the radar on the display is drawn to this radius
+
+
+def radar_miles(cfg: dict) -> float:
+    """How far the radar on the display reaches: the rings, the aircraft on it and the picture under it."""
+    return float(((cfg.get("feeds") or {}).get("low_aircraft") or {}).get("display_radius_miles") or 3)
 DIR = Path(os.path.expanduser("~/Library/Caches/jarvis"))
 NAME = re.compile(r"^radar-[0-9a-f]{12}\.(jpg|png)$")
 USGS = ("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export"
@@ -76,14 +80,16 @@ class RadarMap:
         home = (cfg.get("feeds") or {}).get("home") or (cfg.get("traffic") or {}).get("home") or {}
         self.lat, self.lon = float(home.get("lat") or 0), float(home.get("lng") or 0)
         self.enabled = bool(mcfg.get("enabled")) and bool(self.lat or self.lon)
-        self.size = int(mcfg.get("size", 768))
+        self.miles = radar_miles(cfg)
+        # a takeover shows only the middle of a wide picture, so that one has more detail
+        self.size = int(mcfg.get("size", 768 if self.miles <= 4 else 1536))
         self.source = mcfg.get("source") or USGS
         self.credit = mcfg.get("credit", USGS_CREDIT if self.source == USGS else "")
         self.opacity = max(0.0, min(1.0, float(mcfg.get("opacity", 0.65))))
         self.fetch = fetch or download
         self.clock = clock
         self.dir = Path(directory) if directory else DIR
-        self.url = request_url(self.source, self.lat, self.lon, RADAR_MILES, self.size) if self.enabled else ""
+        self.url = request_url(self.source, self.lat, self.lon, self.miles, self.size) if self.enabled else ""
         self.id = hashlib.sha1(self.url.encode()).hexdigest()[:12]
         self.path: Optional[Path] = None
         self.failed_at: Optional[float] = None
@@ -131,7 +137,7 @@ class RadarMap:
         """What the display needs: which file, the ground radius it covers, how strongly to show it."""
         if not self.ready():
             return None
-        return {"file": self.path.name, "miles": RADAR_MILES, "opacity": self.opacity, "credit": self.credit}
+        return {"file": self.path.name, "miles": self.miles, "opacity": self.opacity, "credit": self.credit}
 
     def file(self, name: str) -> Optional[Path]:
         """The path for /map/<name>: only the current picture."""

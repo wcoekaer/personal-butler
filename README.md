@@ -169,6 +169,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `pandemonium` | "What do my agents need?" and a spoken yes or no to your Claude and Codex sessions (section 7) |
 | `overnight` | the window (`from`/`to`) the 07:00 overnight recap covers |
 | `hud` | wall display: port, refresh, remote publishing, `music`, `focus` (serious alerts take over the screens), `camera_shots` (a picture of each person alert), `radar_map` (satellite picture under the radar) |
+| `robot` | a robot arm on the wall display: its pose in 3D and its status, read from a digital twin (section 10) |
 | `netwatch` | the network display, a second wall display with its own service: port, home services to watch, alert thresholds, remote publishing (section 10) |
 | `minions` | the minions display, a third one: the machines your Claude and Codex sessions run on, names for your subscriptions, remote publishing (section 10) |
 | other | `log_file`, `archive_dir` (briefing scripts), `context_file`, `memory_count`, `flourish_probability`, `failure_message` |
@@ -1057,6 +1058,21 @@ half on a touch screen) to see everything Jarvis hears, live, and what it makes 
 which rule or limit was the reason. You can ask it questions there too. It needs `HUD_TOKEN`, is not on the remote page,
 and leaves out whatever looks like a password, key or token. Nothing of it is written to disk.
 
+### Robot arm on the display
+
+With `robot.enabled`, a panel under Atmosphere shows a FANUC CRX-5iA as a small 3D drawing in the pose it has right now, and whether it
+stands still, moves, has an alarm or does not answer; how far the OnRobot 2FG7 gripper is open; and who has control (`robot.py`,
+`hud/robot.html`). On a day with a lot of weather the panel gets smaller: Atmosphere comes first.
+
+- **Read only.** Jarvis asks one address, `/state` of a digital twin at `robot.url`, and has no code that sends anything to the arm or gripper.
+  It is a picture, not a safety function: it can be some seconds behind.
+- The twin is a separate app, not part of this repository. Its `/state` is JSON: `now`; `pose` (`at`, `data.joints`: six angles in degrees, J3 as FANUC
+  reports it); `alarms` (`data`: rows with `name`); `signals` (`data`: rows of group, number, on, label); `gripper` (`data.width`, `data.grip`).
+- **How often:** every 6 seconds while a display is open, every 2 while the arm moves, else once a minute for the remote page. A twin that reads the
+  robot only while somebody asks is therefore kept busy as long as a display is on.
+- `hud/robot-arm.json` is a simplified copy of the geometry in FANUC's [fanuc_description](https://github.com/FANUC-CORPORATION/fanuc_description), made with
+  `helpers/robot_model.py`; © FANUC America Corporation and FANUC CORPORATION, Apache License 2.0 (`hud/robot-arm.LICENSE.txt`).
+
 ### Network display
 
 `netwatch/` is a second wall display, in the same style, for the network itself: a UniFi gateway
@@ -1243,6 +1259,8 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
   when you ask about them, and in the weekly recap. With `cars.act`, orders go to the car through Tesla. The gate never asks where a car is.
 - **Presence** (`presence`, off unless enabled): when somebody came home or left, and the last access point of the phones in `known.people`, are
   in the journal on the Mac. They are not on the displays or their remote pages; with a question (`ask`) they go to your LLM provider. The summary for coming home is worded by your LLM provider from the events in between.
+- **Robot arm** (`robot`, off unless enabled): its pose, alarms and gripper width are on the display and, encrypted, on its remote page. They do not go
+  to your LLM provider or into the journal.
 - **Questions** (`ask`): the timeline of the time you ask about goes to your LLM provider with the question: camera
   and accessory names, doors, times and what was said, no pictures.
 - **Foresight** (`foresight`, off unless enabled): titles of your calendar entries and reminders of the next 18 hours go to your LLM

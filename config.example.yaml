@@ -573,6 +573,13 @@ minions:
     identity: ~/.ssh/id_ed25519
     path: /var/www/example/minions
 
+# A robot arm on the display, under Atmosphere: a small 3D drawing in its present pose, and its status. It is read from a digital twin,
+# a web app whose /state gives the pose, alarms, signals and gripper (README section 10). Read only: Jarvis never moves it.
+# robot:
+#   enabled: true
+#   name: CRX-5iA
+#   url: http://127.0.0.1:8765
+
 # Apple Home / Siri: the assistant appears in the Home app as a switch. "Hey Siri,
 # turn on Hearth Update" runs the briefing immediately (it switches itself off).
 # Pairing code is logged on first start (or set pincode: "123-45-678").

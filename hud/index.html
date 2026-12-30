@@ -159,6 +159,20 @@ header.bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 
 .legend { display: flex; gap: 14px; justify-content: center; font: 0.62rem var(--f-data); color: var(--muted); letter-spacing: .1em; }
 .legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 5px; }
 
+/* robot arm: it gets the room that Atmosphere leaves, never the other way round; with little room the drawing moves to the left */
+#p-robot { container-type: size; }
+#robot-name { text-transform: none; }
+.robot-box { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+#robot { width: 100%; height: 0; flex: 1 1 auto; min-height: 0; display: block; }
+#robot-rows { flex: none; }
+#robot-rows .warn-text { color: var(--amber); } #robot-rows .ok-text { color: var(--green); }
+@container (max-height: 215px) {
+  .robot-box { flex-direction: row; gap: 12px; }
+  #robot { width: 112px; height: auto; flex: none; }
+  #robot-rows { flex: 1 1 0; min-width: 0; align-self: center; }
+  #robot-rows .row:nth-child(n+3) { display: none; }
+}
+
 .voice { width: 100%; }
 .voice canvas { width: 100%; height: 40px; display: block; }
 .said { font-size: 0.88rem; max-height: 6.4em; overflow: hidden; margin-top: 6px;
@@ -235,6 +249,9 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
          transform: none; padding: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 12px; }
   .col { gap: 12px; }
   .col > .panel { display: block; min-height: 0; }
+  #p-robot { container-type: normal; }
+  .robot-box { display: block; }
+  #robot { height: 260px; }
   .panel .body { overflow: visible; }
   .panel .body.more { -webkit-mask-image: none; mask-image: none; }
   header.bar { order: -2; }
@@ -259,6 +276,8 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
 
   <div class="col l">
     <section class="panel" id="p-weather"><h2>Atmosphere <span id="w-src"></span></h2><div class="body" id="weather"></div></section>
+    <section class="panel" id="p-robot" hidden><h2>Robot arm <span id="robot-name"></span></h2>
+      <div class="robot-box"><canvas id="robot" role="img" aria-label="The robot arm in its present pose"></canvas><div class="body" id="robot-rows"></div></div></section>
   </div>
 
   <div class="col l">
@@ -422,6 +441,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
 })();
 </script>
 <!--SCENE-->
+<!--ROBOT-->
 <script>
 (function () {
   "use strict";
@@ -599,7 +619,7 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
   document.addEventListener("visibilitychange", function () { running = !document.hidden; if (running) requestAnimationFrame(loop); });
   function loop(t) {
     if (!running) return;
-    drawBg(t); drawRadar(t); drawScope(t);
+    drawBg(t); drawRadar(t); drawScope(t); if (window.Robot) Robot.draw(t);
     if (!reduce || !loop.once) { loop.once = true; }
     requestAnimationFrame(loop);
   }
@@ -937,6 +957,14 @@ footer.foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0
       if (c === "crit" || (c === "warn" && wlvl !== "crit")) wlvl = c; ticker.push("NWS: " + a.event);
     });
     $("weather").innerHTML = wl; level($("p-weather"), wlvl); $("w-src").textContent = w.aqi ? "IQAir" : "";
+
+    // robot arm, under the atmosphere
+    $("p-robot").hidden = !(s.robot && window.Robot);
+    if (!$("p-robot").hidden) {
+      $("robot-name").textContent = s.robot.name;
+      $("robot-rows").innerHTML = Robot.rows(s.robot).map(function (x) { return row(x[0], x[1], x[2]); }).join("");
+      level($("p-robot"), s.robot.state === "alarm" ? "warn" : ""); Robot.show($("robot"), s.robot, reduce);
+    }
 
     // network
     var nl = "", nlvl = "", inet = n.internet;

@@ -33,6 +33,7 @@ log = logging.getLogger("jarvis")
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "hud" / "index.html"
+ROBOT_PAGE, ROBOT_MODEL = HERE / "hud" / "robot.html", HERE / "hud" / "robot-arm.json"      # the 3D arm (robot.py)
 STATUS_FILE = Path(os.path.expanduser("~/Library/Caches/jarvis/hud-status.json"))
 
 
@@ -531,12 +532,24 @@ def remote_snapshot(j, cfg, status):
                 portal_refresh_seconds=float((cfg.get("hud") or {}).get("file_seconds",60)))
 
 
+def page() -> str:
+    """The display. The drawing of the robot arm is only in it when there is one."""
+    html = scenes.page(PAGE)
+    if LIVE.get("robot"):
+        html = html.replace("<!--ROBOT-->", ROBOT_PAGE.read_text().replace("ROBOT_MODEL", ROBOT_MODEL.read_text().strip()))
+    return html
+
+
+def page_changed_at() -> float:
+    return max([scenes.changed_at(PAGE)] + [p.stat().st_mtime for p in (ROBOT_PAGE, ROBOT_MODEL) if LIVE.get("robot") and p.exists()])
+
+
 def push_remote(rcfg: dict, status: dict, page_hash: Dict[str, str]) -> None:
     """Upload the encrypted snapshot, and the page itself when it changed."""
     key = os.environ.get("HUD_REMOTE_KEY", "")
     if not key:
         raise RuntimeError("HUD_REMOTE_KEY not set in .env")
-    html = scenes.page(PAGE).encode()
+    html = page().encode()
     digest = hashlib.sha1(html).hexdigest()
     if page_hash.get("page") != digest:
         ssh_put(rcfg, "index.html", html)
@@ -680,6 +693,8 @@ def _augment(status: dict) -> dict:
     radar = LIVE.get("map")          # satellite picture under the airspace radar (radarmap.py)
     if radar and radar.ready():
         status["radar_map"] = radar.info()
+    if LIVE.get("robot"):            # the robot arm (robot.py)
+        status["robot"] = LIVE["robot"].status()
     scene = current_focus()          # what has taken over the screens (scenes.py)
     if scene:
         status["focus"] = scene
@@ -844,8 +859,8 @@ async def serve(j, cfg: dict) -> None:
     async def index(request):
         if not authorized(request):
             return web.Response(status=401, text="Add ?token=... to the address (HUD_TOKEN in .env).")
-        html = scenes.page(PAGE).replace("<!--JARVIS_SOURCE-->",
-                                        '<script>window.JARVIS_SOURCE = "ws";</script>')
+        html = page().replace("<!--JARVIS_SOURCE-->",
+                              '<script>window.JARVIS_SOURCE = "ws";</script>')
         resp = web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
         if token and request.query.get("token") == token:
             resp.set_cookie("jarvis_hud", token, max_age=365 * 86400, httponly=True, samesite="Strict")
@@ -970,10 +985,15 @@ async def serve(j, cfg: dict) -> None:
         shots.changed = lambda: refresh_remote(j, cfg)
         LIVE["shots_task"] = asyncio.create_task(shots.run())
 
-    import radarmap
+    import robot
+    arm = robot.Robot(cfg)
+    if arm.enabled:                   # its pose, read only; more often while a display is open
+        LIVE["robot"] = arm
+        LIVE["robot_task"] = asyncio.create_task(arm.run(lambda: bool(clients)))
+
     LIVE["map"] = radarmap.RadarMap(cfg)
     last_file = 0.0
-    page_mtime = scenes.changed_at(PAGE)
+    page_mtime = page_changed_at()
     LIVE["wake"] = asyncio.Event()
     every = float(hcfg.get("push_seconds", 3))
     while True:
@@ -992,7 +1012,7 @@ async def serve(j, cfg: dict) -> None:
                 await _broadcast(status)
             if status.get("focus"):
                 await asyncio.to_thread(scenes.share, status)
-            mtime = scenes.changed_at(PAGE)
+            mtime = page_changed_at()
             if mtime != page_mtime:          # page edited: tell open displays to reload
                 page_mtime = mtime
                 await _broadcast({"type": "reload"})

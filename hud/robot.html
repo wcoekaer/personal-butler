@@ -1,0 +1,158 @@
+<script>
+/* The robot arm of the Atmosphere column (robot.py): a small 3D drawing on a plain canvas, no library.
+   Joints and offsets as in FANUC's crx5ia description: millimeters, Z up, the arm's world 185 mm above the floor. */
+(function () {
+  "use strict";
+  var MODEL = ROBOT_MODEL;
+  var OFFSET = [[0, 0, 185], [0, 0, 0], [0, 0, 410], [0, 0, 0], [430, 0, 0], [0, -130, 0]];
+  var AXIS = [[0, 0, 1], [0, 1, 0], [0, -1, 0], [-1, 0, 0], [0, -1, 0], [-1, 0, 0]];
+  var COLOR = { light: [176, 226, 246], dark: [58, 96, 118], accent: [95, 240, 176], blue: [73, 157, 218] };
+
+  // --- where the links are: 3x4 matrices, rows first
+  function mul(a, b) {
+    var o = [];
+    for (var r = 0; r < 3; r++) for (var c = 0; c < 4; c++)
+      o.push(a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + (c === 3 ? a[r * 4 + 3] : 0));
+    return o;
+  }
+  function put(m, x, y, z) { return [m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]]; }
+  function turn(offset, axis, degrees) {
+    var a = degrees * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), t = 1 - c, x = axis[0], y = axis[1], z = axis[2];
+    return [t * x * x + c, t * x * y - s * z, t * x * z + s * y, offset[0], t * x * y + s * z, t * y * y + c, t * y * z - s * x, offset[1],
+            t * x * z - s * y, t * y * z + s * x, t * z * z + c, offset[2]];
+  }
+  var FLANGE = [0, 0, 1, 145, 0, -1, 0, 0, 1, 0, 0, 0];               // the tool points along the last link
+  function links(q) {
+    var out = [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]];
+    for (var i = 0; i < 6; i++) out.push(mul(out[i], turn(OFFSET[i], AXIS[i], i === 2 ? q[2] + q[1] : q[i])));   // FANUC counts J3 from the horizon
+    out.push(mul(out[6], FLANGE));
+    return out;
+  }
+
+  // --- the gripper: boxes whose fingers follow the real width
+  function box(color, x0, x1, y0, y1, z0, z1) {
+    return { link: 7, color: color, points: [x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1],
+             faces: [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7] };
+  }
+  function gripper(mm) {
+    var g = Math.max(0, Math.min(37, mm)) / 2;
+    return [box("dark", -34, 34, -34, 34, 0, 16), box("blue", -34, 34, -34, 34, 16, 40), box("light", -45, 45, -33, 33, 40, 98), box("dark", -45, 45, -28, 28, 98, 113),
+            box("dark", g + 7, g + 19, -13, 13, 113, 165), box("dark", -g - 19, -g - 7, -13, 13, 113, 165), box("light", g, g + 7, -15, 15, 121, 160), box("light", -g - 7, -g, -15, 15, 121, 160)];
+  }
+
+  // --- the picture
+  function look(yaw, tilt, v) {                                                     // right, up, and toward the viewer
+    var y = v[0] * Math.sin(yaw) + v[1] * Math.cos(yaw);
+    return [v[1] * Math.sin(yaw) - v[0] * Math.cos(yaw), v[2] * Math.cos(tilt) - y * Math.sin(tilt), y * Math.cos(tilt) + v[2] * Math.sin(tilt)];
+  }
+  var canvas = null, now = null, from = null, to = null, t0 = 0, glide = 0, grip = null, tool = [], state = "", view = null, drawn = 0, dirty = true, still = false;
+  function pose(t) {
+    if (!to) return null;
+    var p = glide ? Math.min(1, (t - t0) / glide) : 1;
+    return to.map(function (q, i) { return from[i] + (q - from[i]) * p; });
+  }
+  function draw(t) {
+    if (!canvas || !to || !canvas.clientWidth || !canvas.clientHeight) return;
+    var moving = t - t0 < glide;
+    if (t - drawn < (moving ? 30 : 60) || (still && !moving && !dirty)) return;       // it turns slowly: 16 pictures a second will do
+    var step = Math.min(200, t - drawn); drawn = t; dirty = moving;
+    now = pose(t);
+    var w = canvas.clientWidth, h = canvas.clientHeight, d = Math.min(window.devicePixelRatio || 1, 2) * (canvas.getBoundingClientRect().width / w || 1);
+    if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) { canvas.width = Math.round(w * d); canvas.height = Math.round(h * d); }
+    var ctx = canvas.getContext("2d"); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, w, h);
+
+    var m = links(now), parts = MODEL.parts.concat(grip == null ? [] : tool), yaw = 0.31 + (still ? 0 : 0.5 * Math.sin(t / 5200)), tilt = 0.33;
+    var ct = Math.cos(tilt), st = Math.sin(tilt), reach = 150, top = 200, all = [];
+    parts.forEach(function (p) {
+      var world = [];
+      for (var i = 0; i < p.points.length; i += 3) {
+        var v = put(m[p.link], p.points[i], p.points[i + 1], p.points[i + 2]);
+        reach = Math.max(reach, Math.hypot(v[0], v[1])); top = Math.max(top, v[2]); world.push(v);
+      }
+      all.push(world);
+    });
+    // the whole arm stays in the picture at every angle; a new pose changes the size gradually
+    var want = { r: reach, top: top }, k = view && !still ? 1 - Math.exp(-step / 500) : 1;
+    view = view ? { r: view.r + (want.r - view.r) * k, top: view.top + (want.top - view.top) * k } : want;
+    var tall = view.top * ct + 2 * view.r * st, scale = Math.min((w - 12) / (2 * view.r), (h - 12) / tall), ox = w / 2, oy = h - 6 - view.r * st * scale;
+    function see(v) { var p = look(yaw, tilt, v); return [ox + p[0] * scale, oy - p[1] * scale, p[2]]; }      // on the canvas, where down counts up
+
+    // the floor
+    var hue = state === "alarm" ? "255,181,71" : state === "offline" ? "126,164,182" : "110,214,255";
+    var spot = ctx.createRadialGradient(0, 0, 0, 0, 0, view.r * scale);
+    spot.addColorStop(0, "rgba(" + hue + ",.20)"); spot.addColorStop(1, "rgba(" + hue + ",0)");
+    ctx.save(); ctx.translate(ox, oy); ctx.scale(1, st); ctx.fillStyle = spot; ctx.beginPath(); ctx.arc(0, 0, view.r * scale, 0, 7); ctx.fill(); ctx.restore();
+    ctx.lineWidth = 1;
+    for (var ring = 1; ring <= 3; ring++) {
+      ctx.strokeStyle = "rgba(" + hue + "," + (ring === 3 ? .42 : .16) + ")";
+      ctx.beginPath(); ctx.ellipse(ox, oy, view.r * scale * ring / 3, view.r * scale * ring / 3 * st, 0, 0, 7); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(" + hue + ",.35)"; ctx.beginPath();
+    for (var a = 0; a < 36; a++) {
+      var an = a * Math.PI / 18, one = see([Math.cos(an) * view.r, Math.sin(an) * view.r, 0]), two = see([Math.cos(an) * view.r * (a % 9 ? .95 : .87), Math.sin(an) * view.r * (a % 9 ? .95 : .87), 0]);
+      ctx.moveTo(one[0], one[1]); ctx.lineTo(two[0], two[1]);
+    }
+    ctx.stroke();
+
+    // the arm: every triangle that faces the viewer, the farthest first; lit by the average of its corners, so the links look round
+    var tris = [];
+    parts.forEach(function (p, n) {
+      var s = all[n].map(see), c = COLOR[p.color], flat = p.link === 7, list = [], round = s.map(function () { return [0, 0, 0]; });
+      for (var i = 0; i < p.faces.length; i += 3) {
+        var ia = p.faces[i], ib = p.faces[i + 1], ic = p.faces[i + 2], A = s[ia], B = s[ib], C = s[ic];
+        var ux = B[0] - A[0], uy = A[1] - B[1], uz = (B[2] - A[2]) * scale, vx = C[0] - A[0], vy = A[1] - C[1], vz = (C[2] - A[2]) * scale;
+        var normal = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+        if (!flat) [ia, ib, ic].forEach(function (v) { round[v][0] += normal[0]; round[v][1] += normal[1]; round[v][2] += normal[2]; });
+        if (normal[2] > 0) list.push([ia, ib, ic, normal]);
+      }
+      list.forEach(function (f) {
+        var N = f[3], A = s[f[0]], B = s[f[1]], C = s[f[2]];
+        if (!flat) N = [0, 1, 2].map(function (k) { return f.slice(0, 3).reduce(function (sum, v) { return sum + round[v][k] / (Math.hypot(round[v][0], round[v][1], round[v][2]) || 1); }, 0); });
+        var len = Math.hypot(N[0], N[1], N[2]) || 1, x = N[0] / len, y = N[1] / len, z = N[2] / len;
+        var lit = .24 + .74 * Math.max(0, -.40 * x + .62 * y + .67 * z) + .26 * Math.pow(1 - Math.max(0, z), 2.5);      // a lamp in front, upper left; and a bright rim
+        tris.push([(A[2] + B[2] + C[2]) / 3, A, B, C, c, Math.min(1.08, lit)]);
+      });
+    });
+    tris.sort(function (a, b) { return a[0] - b[0]; });
+    ctx.globalAlpha = state === "offline" ? .38 : 1; ctx.lineWidth = .7; ctx.lineJoin = "round";
+    tris.forEach(function (x) {
+      var c = x[4], l = x[5];
+      ctx.fillStyle = ctx.strokeStyle = "rgb(" + Math.min(255, c[0] * l | 0) + "," + Math.min(255, c[1] * l | 0) + "," + Math.min(255, c[2] * l | 0) + ")";
+      ctx.beginPath(); ctx.moveTo(x[1][0], x[1][1]); ctx.lineTo(x[2][0], x[2][1]); ctx.lineTo(x[3][0], x[3][1]); ctx.closePath(); ctx.fill(); ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function clock(at) {
+    var d = new Date(at * 1000), today = d.toDateString() === new Date().toDateString();
+    return d.toLocaleString("en-US", today ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+  }
+  function rows(r) {
+    var since = r.since ? " since " + clock(r.since) : "", out = [];
+    if (r.state === "offline") out.push(["Status", r.since ? "no answer" + since : "no answer", "warn-text"]);
+    else if (r.state === "alarm") out.push(["Status", "alarm", "warn-text"]);
+    else if (r.state === "moving") out.push(["Status", "moving" + since, "ok-text"]);
+    else out.push(["Status", "standing still" + since, ""]);
+    (r.alarms || []).forEach(function (a) { out.push(["Alarm", a, "warn-text"]); });
+    if (r.grip_mm != null) out.push(["Gripper", (r.holding ? "holding · " : r.grip_mm < 0.5 ? "closed · " : "open · ") + r.grip_mm.toFixed(1) + " mm", ""]);
+    if (r.control) out.push(["Control", r.control, ""]);
+    return out;
+  }
+
+  window.Robot = {
+    rows: rows, draw: draw, view: look,
+    at: function (q, tip) { return put(links(q)[7], tip[0], tip[1], tip[2]); },       // where a point in front of the flange is
+    show: function (el, r, calm) {
+      canvas = el; still = !!calm; dirty = true;
+      var t = performance.now(), known = to;
+      state = r.state;
+      if (r.joints) {
+        if (!to || to.some(function (q, i) { return q !== r.joints[i]; })) {
+          from = known ? pose(t) : r.joints; to = r.joints; t0 = t; glide = known && !still ? 2900 : 0;           // about until the next reading
+        }
+      }
+      if (r.grip_mm != null && r.grip_mm !== grip) { grip = r.grip_mm; tool = gripper(grip); }        // offline: as last seen
+    }
+  };
+})();
+</script>

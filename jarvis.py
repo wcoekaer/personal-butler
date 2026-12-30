@@ -3275,6 +3275,34 @@ def save_started_slots(started: set) -> None:
         log.warning("could not save started broadcasts: %s", e)
 
 
+async def homekit_with_retry(start, what: str) -> None:
+    """At boot the LaunchDaemon can start before the network is up, and a HomeKit accessory needs it (local address,
+    mDNS). Keep retrying in the background instead of giving up after one attempt."""
+    delay = 10
+    while True:
+        try:
+            await start()
+            return
+        except OSError as e:
+            log.warning("%s not started yet (%s); retrying in %ds", what, e, delay)
+        except Exception:
+            log.exception("%s failed to start; retrying in %ds", what, delay)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 300)
+
+
+ACCESSORIES: set = set()      # their tasks: asyncio holds a task only weakly, and one that just waits is thrown away
+
+
+def start_accessories(starts) -> None:
+    for start, what in starts:
+        task = asyncio.create_task(homekit_with_retry(start, what))
+        ACCESSORIES.add(task)
+        task.add_done_callback(ACCESSORIES.discard)
+        task.add_done_callback(lambda t, what=what: t.cancelled() or t.exception() and
+                               log.error("%s stopped: %r", what, t.exception()))
+
+
 async def scheduler(cfg: dict) -> None:
     lead = dt.timedelta(seconds=int(cfg["playback"].get("prepare_seconds", 180)))
     # An event is started once its prep window opens. Events up to 2 minutes
@@ -3391,22 +3419,6 @@ async def scheduler(cfg: dict) -> None:
         mobile_task.add_done_callback(lambda t: t.cancelled() or t.exception() and
                                       log.error("Mobile service stopped: %r", t.exception()))
     if (cfg.get("homekit") or {}).get("enabled"):
-        # At boot the LaunchDaemon can start before the network is up, and the
-        # HomeKit accessory needs it (local address, mDNS). Keep retrying in the
-        # background instead of giving up after one attempt.
-        async def homekit_with_retry(start, what) -> None:
-            delay = 10
-            while True:
-                try:
-                    await start()
-                    return
-                except OSError as e:
-                    log.warning("%s not started yet (%s); retrying in %ds", what, e, delay)
-                except Exception:
-                    log.exception("%s failed to start; retrying in %ds", what, delay)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 300)
-
         starts = [(lambda: start_homekit(cfg), "HomeKit accessory")]
         if (cfg["homekit"].get("garage_door") or {}).get("enabled"):
             import garage
@@ -3424,10 +3436,7 @@ async def scheduler(cfg: dict) -> None:
             else:
                 outlet_dir = Path(os.path.expanduser("~/Library/Application Support/jarvis"))
                 starts.append((lambda: car_outlet.serve(cfg, JOURNAL, outlet_dir), "car outlet accessory"))
-        for start, what in starts:
-            hk_task = asyncio.create_task(homekit_with_retry(start, what))
-            hk_task.add_done_callback(lambda t, what=what: t.cancelled() or t.exception() and
-                                      log.error("%s stopped: %r", what, t.exception()))
+        start_accessories(starts)
     maintenance_task = asyncio.create_task(maintenance(cfg, alerter))
     maintenance_task.add_done_callback(lambda t: t.cancelled() or t.exception() and
                                         log.error('maintenance stopped: %r', t.exception()))

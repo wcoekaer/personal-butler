@@ -102,6 +102,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # install.s
 ./install.sh homekit-bridge                   # Apple Home -> MQTT bridge + its watchdog (optional, section 7)
 ./install.sh netwatch                         # network display for a UniFi network (optional, section 10)
 ./install.sh minions                          # minions display for your Claude and Codex sessions (optional, section 10)
+./install.sh droids                           # droids display for a humanoid and a robot arm (optional, section 10)
 ```
 
 After changing `config.yaml` or the code: `./install.sh restart`.
@@ -172,6 +173,7 @@ Start from `config.example.yaml`. It's annotated throughout; the main sections a
 | `robot` | a robot arm on the wall display: its pose in 3D and its status, read from a digital twin (section 10) |
 | `netwatch` | the network display, a second wall display with its own service: port, home services to watch, alert thresholds, remote publishing (section 10) |
 | `minions` | the minions display, a third one: the machines your Claude and Codex sessions run on, names for your subscriptions, remote publishing (section 10) |
+| `droids` | the droids display, a fourth one: a humanoid and a robot arm, live and in 3D, remote publishing (section 10) |
 | other | `log_file`, `archive_dir` (briefing scripts), `context_file`, `memory_count`, `flourish_probability`, `failure_message` |
 | `alerts`, `alert_homepods` | real-time alert rules (section 6) |
 
@@ -597,7 +599,7 @@ earthquake, the alarm and its room, or the countdown of a lockdown. It ends by i
 - What takes over: drones, smoke, CO and leak alarms, tampering, urgent earthquakes, tsunami and emergency messages, and
   lockdowns. `hud.focus.kinds` replaces that list. A person on a camera takes over only during a lockdown, unless you add
   `detection`.
-- The network and minions displays are services of their own. Jarvis leaves the scene for them in
+- The network, minions and droids displays are services of their own. Jarvis leaves the scene for them in
   `~/Library/Caches/jarvis/scene.json`; on the web host they read the pictures from the house display's folder, which are encrypted with
   the same key.
 
@@ -877,6 +879,7 @@ Messages on `jarvis/say` respect quiet mode unless `"urgent": true` is set.
 | `com.jarvis.homekit-watchdog` | restarts the bridge when it dies, hangs or HomeKit notifications stall (LaunchAgent) |
 | `com.jarvis.netwatch` | the network display (LaunchAgent, kept alive; `netwatch.log`) |
 | `com.jarvis.minions` | the minions display (LaunchAgent, kept alive; `minions.log`) |
+| `com.jarvis.droids` | the droids display (LaunchAgent, kept alive; `droids.log`) |
 | `~/Library/Logs/jarvis/` | `jarvis.log`, `scripts/` (text of every briefing), `alerts.jsonl`, helper logs |
 | `~/Library/Caches/jarvis/` | MQTT values and topic catalog, UniFi/energy/airspace/traffic state, `feeds/`, alert audio |
 
@@ -1176,6 +1179,46 @@ How it knows, and what it cannot know:
 - Conversations in the Claude and ChatGPT apps are not kept in readable form on the Mac. The display shows that the
   apps are open, and the coding sessions started in them.
 
+### Droids display
+
+`droids/` is a fourth wall display, for the robots in the house: a humanoid (Unitree R1) on the left, a robot arm
+(FANUC CRX with an OnRobot gripper) on the right. Both are shown live and in 3D, with every reading they give. It is a service
+of its own, like the network and minions displays, and it only reads: nothing on the page can move a robot.
+
+![Droids display, rendered with demo data](docs/droids.png)
+
+*The droids display at 1920×1080, rendered with demo data.*
+
+- **In 3D:** the robot in its present pose. It swings slowly; drag to turn it, double-click to let it swing again. Point at
+  a joint in the list to light it up in the model. The arm draws the path of its tool in the air for a minute, and what lies on its table
+  stands around it.
+- **Humanoid:** all 26 joints between their stops, with motor temperature and torque; battery, and how long it lasts at this pace; lean,
+  acceleration, motor faults.
+- **What it sees:** with a camera set up, a picture a second from the humanoid's head, over its 3D view. Click it to swap the two; on a phone it stands
+  under the 3D view. It is there only while the humanoid is on, and says so when the camera is in use or gives no fresh picture.
+- **Arm:** six joints and how far each can go from here, position of the tool, gripper, every signal of the controller (point at
+  a lamp for its name), safety limits, alarms now and before.
+- **Last 3 hours** of battery, gripper and movement. A robot that is off stays on the page, dimmed, in its last known pose.
+
+Set it up:
+
+1. Humanoid: `droids.r1.reader` is a command that answers each `?` on its input with one line of JSON and never sends the robot
+   anything, for example over SSH on the robot's own computer. The line holds `v` (1), `age` (ms), `tick` (ms since start), `mode`, `angle`, `torque`,
+   `heat` and `fault` (26 each: left leg 6, right leg 6, waist roll and yaw, left arm 5, right arm 5, head pitch and yaw), `tilt` and `accel` (3 each) and
+   `battery` (`charge`, `health`, `cycles`, `current` in mA, `voltage` in mV, `heat`).
+   Its camera, if you want it: `droids.r1.camera` is a second command. It answers each `?` with a line `{"v":1,"size":N}` and N bytes of JPEG,
+   or with size 0 and `"why"`: `busy` or `none`. It runs only while somebody has the page open.
+2. Arm: `droids.arm.url` is the digital twin, the same web app as for `robot` above.
+3. Fill in `droids:` in `config.yaml`. `.venv/bin/python -m droids --once` asks both robots once and prints the result.
+4. `./install.sh droids` (run it again after a change to the settings or the code).
+
+- **Local, live:** `http://<this-mac>:8795/?token=<HUD_TOKEN>`, 0.4 seconds behind the robots.
+- **Remote:** with `droids.remote.enabled`, as for the other displays: a web folder of its own, and the same key,
+  `https://<host>/<path>/#k=<HUD_REMOTE_KEY>`. One upload a second while someone looks, otherwise one every 30 seconds; about 1.6 seconds behind.
+  With the camera a viewer loads about 80 KB a second, 300 MB an hour.
+- The models in `droids/models/` are the makers' own, with fewer triangles; see `licenses.txt` there. `three.pack` is
+  three.js and the list of the arm's parts, compressed. After changing one of these files, run the tests: they say what to change in `page.html`.
+
 ### Native iPhone and iPad companion
 
 Open [ios/Jarvis.xcodeproj](ios/Jarvis.xcodeproj) in Xcode, select the **Jarvis** scheme and run on an iOS 17 or newer simulator. For a physical device, set your signing team on both Jarvis and JarvisShare. Choose an available app bundle identifier, its matching .Share child identifier, and a registered App Group shared by both targets. Set JARVIS_APP_GROUP to that group in project Build Settings. The project includes the sources, assets and shared scheme.
@@ -1241,6 +1284,10 @@ Journey and Guard share a private offline arrival plan. **Something changed** he
   your messages), commands, folder names, and the e-mail addresses of your subscriptions. Whatever looks like a password, key
   or token is cut out on the machine itself, before it is sent; that is a filter for known forms, not a guarantee. The remote copy is
   encrypted like the other displays', with the same key: who can open one can open all. The local one needs `HUD_TOKEN`.
+- **Droids display** (`droids`): its snapshot holds the readings of both robots, names of objects on the arm's table and old alarms, with
+  network addresses cut out. The page and the 3D models are public files; the snapshot is encrypted like the other displays'.
+  Camera pictures (`droids.r1.camera`) are live pictures of your home for everybody who can open one of the displays. One at a time is kept, in memory only; the
+  encrypted copy is on the web server only while somebody has the remote page open and the robot is on, and goes when the connection ends.
 - **Radar map** (`hud.radar_map`): one request to the imagery service carries the home
   position. The picture stays on the Mac and, encrypted, on the web server.
 - **Camera pictures** (`hud.camera_shots`): kept for `keep_minutes` only, on the Mac under

@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Droids</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3v5' stroke='%236ed6ff' stroke-width='2'/%3E%3Crect x='5' y='8' width='22' height='18' rx='7' fill='%230c2232' stroke='%236ed6ff' stroke-width='2'/%3E%3Ccircle cx='11.5' cy='17' r='2.6' fill='%236bffe9'/%3E%3Ccircle cx='20.5' cy='17' r='2.6' fill='%236bffe9'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<!--SOURCE-->
+<style>
+/* The droids display: sister of hud/index.html, netwatch/page.html and minions/page.html, with the same frame, type and colors.
+   A fixed 1920×1080 stage, centered and scaled down to fit; phones get one scrolling column.
+   Two halves, mirrored around the clock: the humanoid on the left, the arm on the right. In each, the live 3D model stands in the
+   middle of the screen with its traces and panels under it, and the long lists run along the outer edge. */
+:root {
+  color-scheme: dark;
+  --bg: #02070c;
+  --panel: rgba(12, 34, 50, 0.38);
+  --line: rgba(110, 214, 255, 0.20);
+  --line-hot: rgba(110, 214, 255, 0.55);
+  --cyan: #6ed6ff;
+  --text: #dcf5ff;
+  --muted: #7ea4b6;
+  --amber: #ffb547;
+  --red: #ff5a52;
+  --green: #5ff0b0;
+  --f-hud: "Chakra Petch", "Avenir Next Condensed", system-ui, sans-serif;
+  --f-data: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); overflow: hidden; font: 16px/1.45 var(--f-hud); }
+[hidden] { display: none !important; }
+#bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+.scan { position: fixed; inset: 0; pointer-events: none; z-index: 1;
+        background: repeating-linear-gradient(0deg, rgba(255,255,255,0.018) 0 1px, transparent 1px 3px); }
+.hud { position: absolute; left: 50%; top: 50%; z-index: 2; width: 1920px; height: 1080px;
+  transform: translate(-50%, -50%) scale(var(--fit, 1)); padding: 20px 28px 16px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px 36px; }
+header.bar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-bottom: 8px; flex-wrap: wrap; position: relative; }
+header.bar::after, footer.foot::before { content: ""; position: absolute; left: 0; right: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line-hot), transparent); }
+header.bar::after { bottom: 0; }
+.brand { font-weight: 600; letter-spacing: 0.42em; color: var(--cyan); font-size: 1.2rem; text-shadow: 0 0 12px rgba(110,214,255,0.55);
+  display: flex; align-items: center; gap: 10px; }
+.brand .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); }
+.brand small { letter-spacing: 0.14em; color: var(--muted); font-weight: 400; font-size: 0.7rem; text-shadow: none; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.chip { font: 500 0.66rem var(--f-data); letter-spacing: 0.1em; text-transform: uppercase; border: 1px solid var(--line); padding: 3px 8px;
+  color: var(--muted); background: rgba(5,20,30,.5); text-decoration: none; }
+a.chip:hover { color: var(--text); border-color: var(--line-hot); }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.chip.ok { color: var(--green); border-color: rgba(95,240,176,.4); }
+.chip.warn { color: var(--amber); border-color: rgba(255,181,71,.5); }
+.chip.crit { color: var(--red); border-color: rgba(255,90,82,.7); box-shadow: 0 0 12px rgba(255,90,82,.35); }
+
+.panel { position: relative; background: var(--panel); border: 1px solid var(--line); padding: 11px 13px 12px; min-width: 0; }
+.panel .body { min-height: 0; overflow: hidden; }
+.panel::before, .panel::after { content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none; border-color: var(--cyan); border-style: solid; opacity: .8; }
+.panel::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+.panel::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+.panel.warn { border-color: rgba(255,181,71,.45); } .panel.warn::before, .panel.warn::after { border-color: var(--amber); }
+.panel.crit { border-color: rgba(255,90,82,.6); } .panel.crit::before, .panel.crit::after { border-color: var(--red); }
+.panel h2 { margin: 0 0 7px; font: 500 0.68rem var(--f-data); letter-spacing: 0.2em; text-transform: uppercase; color: var(--cyan);
+  display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.panel h2 span { color: var(--muted); letter-spacing: 0.06em; text-transform: none; }
+.row { display: flex; justify-content: space-between; gap: 10px; font-size: 0.85rem; padding: 1px 0; }
+.row b { font: 500 0.8rem/1.6 var(--f-data); color: var(--text); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row .k { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.none { color: var(--muted); font-size: 0.8rem; }
+.warn-text, .row b.warn-text { color: var(--amber); } .crit-text, .row b.crit-text { color: var(--red); } .ok-text, .row b.ok-text { color: var(--green); }
+.meter { display: block; height: 4px; border-radius: 2px; background: rgba(110,214,255,.14); overflow: hidden; margin: 1px 0 6px; }
+.meter i { display: block; height: 100%; border-radius: 2px; background: var(--cyan); transition: width .9s cubic-bezier(.2,.8,.2,1); }
+.meter i.warn { background: var(--amber); } .meter i.crit { background: var(--red); }
+
+/* the clock stands on the line between the two */
+.clock { position: absolute; left: 50%; top: 66px; transform: translateX(-50%); text-align: center; z-index: 1; }
+.clock .time { font: 500 3rem/1 var(--f-data); letter-spacing: 0.04em; white-space: nowrap; text-shadow: 0 0 22px rgba(110,214,255,.45); }
+.clock .time .sec { font-size: 0.42em; color: var(--cyan); margin-left: 4px; }
+.clock .date { color: var(--muted); letter-spacing: 0.24em; text-transform: uppercase; font-size: 0.74rem; margin-top: 7px; white-space: nowrap; }
+.split { position: absolute; left: 50%; top: 152px; bottom: 66px; width: 1px; background: linear-gradient(180deg, transparent, var(--line-hot) 12%, var(--line) 80%, transparent); }
+
+/* one robot */
+.bot { display: grid; grid-template-columns: 372px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 12px 18px; min-width: 0; min-height: 0; }
+.bot.arm { grid-template-columns: minmax(0, 1fr) 372px; }
+.name { grid-column: 1 / -1; min-height: 60px; } .arm .name { text-align: right; }
+.name h1 { margin: 0; font-size: 1.9rem; line-height: 1.1; font-weight: 500; letter-spacing: .02em; }
+.name p { margin: 5px 0 0; font-size: 0.92rem; color: var(--muted); } .name p i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 9px; }
+.name p.live i { background: var(--green); box-shadow: 0 0 9px var(--green); } .name p.live { color: var(--text); } .name p.bad i { background: var(--red); box-shadow: 0 0 9px var(--red); }
+.edge { grid-column: 1; grid-row: 2 / 5; display: flex; flex-direction: column; gap: 12px; min-height: 0; } .arm .edge { grid-column: 2; }
+.edge .grow { flex: 1 1 0; min-height: 0; overflow: hidden; }
+.stage, .trace, .pair { grid-column: 2; } .arm .stage, .arm .trace, .arm .pair { grid-column: 1; }
+.stage { grid-row: 2; position: relative; min-height: 0; touch-action: pan-y; cursor: grab; } .stage:active { cursor: grabbing; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .8s;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent); mask-image: linear-gradient(90deg, transparent, #000 13%, #000 87%, transparent); }
+.bot.away .stage canvas { opacity: .42; } .stage .none { position: absolute; inset: 45% 0 auto; margin: 0; text-align: center; }
+/* what the humanoid sees, over its 3D view; a click swaps the two */
+.sight { grid-column: 2; grid-row: 2; align-self: start; justify-self: start; position: relative; z-index: 2; margin: 66px 0 0; padding: 0; width: 214px; aspect-ratio: 16 / 9; overflow: hidden;
+  color: var(--text); background: rgba(2,10,16,.82); border: 1px solid var(--line-hot); border-radius: 0; cursor: zoom-in; font: 0.7rem/1.5 var(--f-data); }
+.sight:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; } .sight[hidden], .sight [hidden] { display: none; }
+.sight img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.sight .word { position: absolute; inset: 0; display: grid; place-items: center; padding-bottom: 14px; color: var(--muted); }
+.sight .cap { position: absolute; inset: auto 0 0; display: flex; justify-content: space-between; gap: 10px; padding: 3px 8px; background: rgba(2,10,16,.74); white-space: nowrap; }
+.sight .cap b { font-weight: 500; color: var(--green); } .sight.old .cap b { color: var(--amber); } .sight.empty { cursor: default; }
+@media (min-width: 1000px) {
+  .bot.swap .sight { width: 100%; cursor: zoom-out; font-size: 0.8rem; }
+  .bot.swap .stage canvas { inset: auto; left: 50%; bottom: 0; width: 31%; height: 31%; transform: translateX(-50%); }
+}
+.corner { position: absolute; pointer-events: none; z-index: 1; }
+.corner.tl { left: 0; top: 0; } .corner.tr { right: 0; top: 0; text-align: right; }
+.corner.bl { left: 0; bottom: 0; } .corner.br { right: 0; bottom: 0; text-align: right; }
+.big { font: 500 2.1rem/1 var(--f-data); text-shadow: 0 0 14px rgba(110,214,255,.35); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.big small { font-size: 0.82rem; color: var(--muted); margin-left: 5px; text-shadow: none; }
+.corner .big.sm { font-size: 1.5rem; } .corner .k { font: 0.7rem/1.5 var(--f-data); color: var(--muted); margin-top: 5px; }
+.trace { grid-row: 3; } .trace canvas { width: 100%; height: 106px; display: block; }
+.pair { grid-row: 4; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; min-height: 218px; }
+
+/* joints: where each one stands between its stops */
+.cols, .j { display: grid; grid-template-columns: 102px minmax(0, 1fr) 56px 42px 56px; gap: 0 7px; align-items: center; }
+.cols { font: 0.6rem var(--f-data); color: var(--muted); text-align: right; margin-bottom: -10px; } .cols span:first-child { text-align: left; }
+.sub-h { font: 0.64rem var(--f-data); letter-spacing: 0.18em; color: var(--muted); margin: 11px 0 3px; text-transform: uppercase; } .sub-h:first-child { margin-top: 0; }
+.j { font-size: 0.82rem; line-height: 1.94; color: var(--muted); } .j:hover { background: rgba(110,214,255,.08); color: var(--text); }
+.j > span:first-child { white-space: nowrap; }
+.j b, .j em { font: 500 0.76rem var(--f-data); font-variant-numeric: tabular-nums; text-align: right; color: var(--text); white-space: nowrap; } .j em { font-weight: 400; color: var(--muted); }
+.j .rail { position: relative; height: 4px; background: rgba(110,214,255,.14); border-radius: 2px; }
+.j .rail u { position: absolute; top: 0; bottom: 0; background: rgba(110,214,255,.34); border-radius: 2px; }
+.j .rail i { position: absolute; top: -4px; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; background: var(--cyan); }
+.j.moving b { color: var(--green); } .j.moving .rail i { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.j.stop .rail i { background: var(--amber); } .j.stop b { color: var(--amber); } .j em.warn-text { color: var(--amber); } .j em.crit-text { color: var(--red); }
+.arm .j { grid-template-columns: 116px minmax(0, 1fr) 72px; line-height: 1.8; }
+.xyz { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px 14px; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(110,214,255,.10); }
+.xyz div { display: flex; justify-content: space-between; align-items: baseline; font: 0.7rem var(--f-data); color: var(--muted); } .xyz b { font: 500 0.86rem var(--f-data); color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* signals: one lamp each */
+.sig { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; } .sig > div.wide { grid-column: 1 / -1; }
+.sig .t { display: flex; justify-content: space-between; font-size: 0.76rem; color: var(--muted); line-height: 1.5; } .sig .t b { font: 500 0.7rem/1.7 var(--f-data); color: var(--text); }
+.lamps { display: flex; flex-wrap: wrap; gap: 2px; } .lamps i { width: 8px; height: 8px; border-radius: 1.5px; background: rgba(110,214,255,.13); }
+.lamps i.on { background: var(--cyan); box-shadow: 0 0 7px rgba(110,214,255,.7); }
+.thing { display: grid; grid-template-columns: 11px minmax(0, 1fr) auto; gap: 9px; align-items: center; font-size: 0.82rem; padding: 1px 0; } .thing i { width: 11px; height: 11px; border: 1px solid rgba(220,245,255,.4); } .thing i.round { border-radius: 50%; }
+.thing span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .thing em { font: 0.7rem var(--f-data); color: var(--muted); }
+.past { font-size: 0.76rem; line-height: 1.4; color: var(--muted); padding: 2px 0; display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; } .past time { font: 0.68rem/1.55 var(--f-data); white-space: nowrap; } .past span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now-alarm { font-size: 0.92rem; color: var(--red); padding: 1px 0 3px; } .calm { font-size: 0.92rem; color: var(--green); padding: 1px 0 4px; }
+
+.tip { position: fixed; z-index: 7; pointer-events: none; padding: 7px 10px; background: rgba(2,10,16,.95); border: 1px solid var(--line-hot);
+  font: 0.74rem/1.5 var(--f-data); color: var(--muted); max-width: 300px; box-shadow: 0 0 24px rgba(0,0,0,.6); }
+.tip b { color: var(--text); font-weight: 500; display: block; }
+footer.foot { grid-column: 1 / -1; display: grid; gap: 4px; position: relative; padding-top: 6px; }
+footer.foot::before { top: 0; }
+.ticker { overflow: hidden; white-space: nowrap; font: 0.74rem var(--f-data); color: var(--cyan);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask-image: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+.ticker span { display: inline-block; padding-left: 100%; }
+.meta { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font: 0.66rem var(--f-data); color: var(--muted); }
+.gate { position: fixed; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 32px)); text-align: center;
+  display: grid; gap: 12px; padding: 22px; font: 0.9rem var(--f-data); background: rgba(2, 10, 16, 0.92); border: 1px solid var(--line-hot); box-shadow: 0 0 40px rgba(110,214,255,.2); }
+.gate .brand { justify-content: center; font-size: 1.5rem; }
+
+@media (prefers-reduced-motion: reduce) { .ticker span { padding-left: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ticker span { animation: tick var(--dur, 60s) linear infinite; }
+  @keyframes tick { to { transform: translateX(-100%); } }
+  .panel.crit { animation: alarm 1.4s ease-in-out infinite; } @keyframes alarm { 50% { box-shadow: 0 0 18px rgba(255,90,82,.22) inset; } }
+  .lamps i.new { animation: blip 1.6s ease-out; } @keyframes blip { 0%, 40% { background: var(--green); box-shadow: 0 0 12px var(--green); } }
+  .booted .r1 .panel { animation: fromleft .7s cubic-bezier(.2,.8,.2,1) both; } .booted .arm .panel { animation: fromright .7s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes fromleft { from { opacity: 0; transform: translateX(-24px); filter: blur(4px); } } @keyframes fromright { from { opacity: 0; transform: translateX(24px); filter: blur(4px); } }
+}
+@media (max-width: 999px) {
+  body { overflow: auto; padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+  .hud { position: relative; left: auto; top: auto; width: auto; height: auto; min-height: 100%; transform: none; padding: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 14px; }
+  .clock { position: static; transform: none; } .clock .time { font-size: clamp(2.4rem, 11vw, 3rem); } .split { display: none; }
+  .bot, .bot.arm { display: flex; flex-direction: column; gap: 12px; } .bot.arm { border-top: 1px solid var(--line-hot); padding-top: 18px; margin-top: 8px; }
+  .name { min-height: 0; } .arm .name { text-align: left; } .stage { height: 400px; } .sight { width: 100%; margin: 0; cursor: default; font-size: 0.8rem; } .edge { order: 5; } .edge .grow { flex: none; }
+  .corner .big { font-size: 1.5rem; } .corner .big.sm { font-size: 1.15rem; } .j { line-height: 1.9; } .lamps i { width: 10px; height: 10px; }
+}
+@media (max-width: 460px) { .pair { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="scan" aria-hidden="true"></div>
+
+<div id="app" class="hud">
+  <header class="bar">
+    <div class="brand"><span class="dot" id="dot"></span><span class="brand-name">HEARTH</span><small>Droids</small></div>
+    <div class="chips"><span class="chips" id="chips"></span><span class="chips" id="links"></span></div>
+  </header>
+  <div class="clock"><div class="time" id="time">--:--</div><div class="date" id="date"></div></div>
+  <div class="split" aria-hidden="true"></div>
+
+  <section class="bot r1" id="r1" aria-labelledby="r1-name">
+    <div class="name"><h1 id="r1-name">R1</h1><p id="r1-state"><i></i><span>Connecting</span></p></div>
+    <div class="edge"><section class="panel grow"><h2>Joints <span id="r1-stops"></span></h2>
+      <div class="cols" aria-hidden="true"><span></span><span></span><span>angle</span><span>motor</span><span>torque</span></div><div class="body" id="r1-joints"></div></section></div>
+    <div class="stage" id="r1-stage" role="img" aria-label="The humanoid robot in its present pose, in 3D. Drag to turn it.">
+      <div class="corner tl"><div class="big" id="r1-charge">--</div><div class="k" id="r1-left">battery</div></div>
+      <div class="corner tr"><div class="big" id="r1-watts">--</div><div class="k" id="r1-watts-k">power use</div></div>
+      <div class="corner bl"><div class="big sm" id="r1-hot">--</div><div class="k" id="r1-hot-k">warmest motor</div></div>
+      <div class="corner br"><div class="big sm" id="r1-speed">--</div><div class="k">fastest joint</div></div>
+    </div>
+    <button class="sight empty" id="r1-sight" type="button" aria-pressed="false" hidden><img id="r1-seen" alt="" hidden><span class="word" id="r1-sight-word">Looking…</span>
+      <span class="cap"><span id="r1-sight-who">Camera</span><b id="r1-sight-age"></b></span></button>
+    <div class="trace"><canvas id="r1-trace" role="img" aria-label="Battery and movement of the humanoid, last 3 hours"></canvas></div>
+    <div class="pair"><section class="panel" id="p-battery"><h2>Battery</h2><div class="body" id="r1-battery"></div></section>
+      <section class="panel" id="p-body"><h2>Body</h2><div class="body" id="r1-body"></div></section></div>
+  </section>
+
+  <section class="bot arm" id="arm" aria-labelledby="arm-name">
+    <div class="name"><h1 id="arm-name">Robot arm</h1><p id="arm-state"><i></i><span>Connecting</span></p></div>
+    <div class="edge">
+      <section class="panel"><h2>Joints <span id="arm-frame"></span></h2><div class="body" id="arm-joints"></div><div class="xyz" id="arm-xyz"></div></section>
+      <section class="panel"><h2>Signals <span id="sig-n"></span></h2><div class="body sig" id="signals"></div></section>
+      <section class="panel"><h2>On the table <span id="things-n"></span></h2><div class="body" id="things"></div></section>
+      <section class="panel grow" id="p-alarms"><h2>Alarms <span>controller</span></h2><div class="body" id="alarms"></div></section>
+    </div>
+    <div class="stage" id="arm-stage" role="img" aria-label="The robot arm in its present pose, in 3D. Drag to turn it.">
+      <div class="corner tl"><div class="big" id="arm-gap">--</div><div class="k" id="arm-gap-k">gripper</div></div>
+      <div class="corner tr"><div class="big" id="arm-z">--</div><div class="k">tool above the table</div></div>
+      <div class="corner bl"><div class="big sm" id="arm-doing">--</div><div class="k" id="arm-doing-k"></div></div>
+      <div class="corner br"><div class="big sm" id="arm-speed">--</div><div class="k">fastest joint</div></div>
+    </div>
+    <div class="trace"><canvas id="arm-trace" role="img" aria-label="Gripper and movement of the arm, last 3 hours"></canvas></div>
+    <div class="pair"><section class="panel"><h2>Gripper</h2><div class="body" id="arm-grip"></div></section>
+      <section class="panel" id="p-safety"><h2>Safety</h2><div class="body" id="arm-safety"></div></section></div>
+  </section>
+
+  <footer class="foot">
+    <div class="ticker" id="ticker"><span id="ticker-text">Looking for your robots…</span></div>
+    <div class="meta"><span id="fresh">Waiting for data…</span><span>Read only: nothing on this page can move a robot</span></div>
+  </footer>
+</div>
+<div id="gate" class="gate" hidden><div class="brand"><span class="dot"></span><span class="brand-name">HEARTH</span></div><div id="gate-msg">Connecting…</div></div>
+<div id="tip" class="tip" hidden></div>
+<!--SCENE-->
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var none = function (t) { return '<div class="none">' + esc(t) + "</div>"; };
+  var level = function (el, lvl) { if (!el.classList.contains(lvl || "-")) { el.classList.remove("warn", "crit"); if (lvl) el.classList.add(lvl); } };
+  var put = function (el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } };   // untouched markup keeps its animations
+  var say = function (el, text) { if (el.textContent !== text) el.textContent = text; };
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches, live = window.NETWATCH_SOURCE === "ws";
+  var C = { cyan: "110,214,255", red: "255,90,82", amber: "255,181,71", green: "95,240,176", muted: "126,164,182", text: "220,245,255" };
+  var clockOf = function (t) { return new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
+  var dayOf = function (t) { var d = new Date(t * 1000); return d.toDateString() === new Date().toDateString() ? clockOf(t) : d.toLocaleDateString([], { month: "short", day: "numeric" }) + ", " + clockOf(t); };
+  var lasting = function (s) { s = Math.max(0, s); return s < 60 ? "under 1 min" : s < 5400 ? Math.round(s / 60) + " min" : s < 129600 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days"; };
+  var hours = function (min) { return min < 60 ? min + " min" : Math.floor(min / 60) + " h " + min % 60 + " min"; };
+  var num = function (v, d) { return v == null || !isFinite(v) ? "--" : (+v).toFixed(d || 0).replace(/^-(?=0(\.0*)?$)/, "").replace("-", "−"); };
+  var row = function (k, v, cls) { return '<div class="row"><span class="k">' + esc(k) + '</span><b class="' + (cls || "") + '">' + esc(v) + "</b></div>"; };
+
+  // ---------- stage, background and clock (as on the other displays) ----------
+  var stacked = window.matchMedia ? matchMedia("(max-width: 999px)") : { matches: false }, stageScale = 1;
+  function fitStage() { stageScale = stacked.matches ? 1 : Math.min(innerWidth / 1920, innerHeight / 1080); $("app").style.setProperty("--fit", stageScale); DROIDS.scale = stageScale; backdrop(); if (last) traces(); }
+  function fit(c) {
+    var w = c.clientWidth, h = c.clientHeight, d = Math.min(window.devicePixelRatio || 1, 2) * Math.max(stageScale, .5);
+    if (c.width !== Math.round(w * d) || c.height !== Math.round(h * d)) { c.width = Math.round(w * d); c.height = Math.round(h * d); }
+    var ctx = c.getContext("2d"); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, w, h); return [ctx, w, h];
+  }
+  function backdrop() {
+    var c = $("bg"), w = c.width = innerWidth, h = c.height = innerHeight, x = c.getContext("2d");
+    [[.29, .46], [.71, .46]].forEach(function (p) { var r = Math.max(w * .36, 300), g = x.createRadialGradient(w * p[0], h * p[1], 0, w * p[0], h * p[1], r); g.addColorStop(0, "rgba(22,74,100,.34)"); g.addColorStop(1, "rgba(2,7,12,0)"); x.fillStyle = g; x.fillRect(0, 0, w, h); });
+    x.strokeStyle = "rgba(" + C.cyan + ",.045)"; x.lineWidth = 1; x.beginPath();
+    for (var i = 22; i < w; i += 44) { x.moveTo(i + .5, 0); x.lineTo(i + .5, h); } for (var j = 22; j < h; j += 44) { x.moveTo(0, j + .5); x.lineTo(w, j + .5); } x.stroke();
+  }
+  function tick() {
+    var d = new Date(), t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    put($("time"), esc(t) + '<span class="sec">' + String(d.getSeconds()).padStart(2, "0") + "</span>");
+    say($("date"), d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })); fresh();
+  }
+
+  // ---------- poses: played back a moment late, so they run smoothly ----------
+  // Each pose comes with the time it was read. The page stays a fixed bit behind the newest snapshot and fills in between two poses.
+  var LAG = live ? .4 : 1.6, late = [], tracks = { r1: [], arm: [] };
+  function feed(f) {
+    var lag = Date.now() / 1000 - f.at; late.push(lag); if (late.length > 40) late.shift();
+    ["r1", "arm"].forEach(function (k) { var t = tracks[k]; (f[k] || []).forEach(function (p) { var at = f.at + p[0]; if (!t.length || at > t[t.length - 1][0] + .02) t.push([at].concat(p.slice(1))); }); while (t.length > 2 && t[1][0] < f.at - 12) t.shift(); });
+  }
+  function poseAt(k, back) {
+    var t = tracks[k]; if (!t.length) return null;
+    var now = Date.now() / 1000 - Math.min.apply(null, late) - LAG - (back || 0), i = t.length - 1;
+    while (i > 0 && t[i][0] > now) i--;
+    var a = t[i], b = t[i + 1]; if (!b || a[0] > now || b[0] - a[0] > 1.5) return a.slice(1);
+    var u = (now - a[0]) / (b[0] - a[0]); return a.slice(1).map(function (v, n) { return v + (b[n + 1] - v) * u; });
+  }
+  window.DROIDS = { pose: poseAt, scale: 1, things: [], mark: {}, away: {} };
+
+  // ---------- the 3D files: all at once, in pieces, kept for the next visit ----------
+  // One connection to a far server is slow to get going, several are not. MODELS changes with the files (tests/test_droids.py checks it).
+  var MODELS = "68ad4059", ready = {};
+  function unpack(blob) { return new Response(blob.stream().pipeThrough(new DecompressionStream("gzip"))); }
+  function take(name, pieces) {
+    var url = name + "?v=" + MODELS, get = function (range) { return fetch(url, range ? { headers: { Range: range } } : {}).then(function (r) { if (!r.ok) throw new Error(name + ": HTTP " + r.status); return r.blob().then(function (b) { return [r, b]; }); }); };
+    var whole = function () { return get().then(function (x) { return x[1]; }); };
+    var load = live ? whole : function () {
+      var size = pieces[1], n = pieces[0], step = Math.ceil(size / n), all = [];
+      for (var i = 0; i < n; i++) all.push(get("bytes=" + i * step + "-" + (Math.min(size, (i + 1) * step) - 1)));
+      return Promise.all(all).then(function (x) { var b = new Blob(x.map(function (y) { return y[1]; })); return b.size === size && x.every(function (y) { return y[0].status === 206; }) ? b : whole(); });
+    };
+    var shelf = window.caches && !live ? caches.open("droids").catch(function () { return null; }) : Promise.resolve(null);
+    return shelf.then(function (box) {
+      if (!box) return load();
+      return box.match(url).then(function (hit) { return hit ? hit.blob() : load().then(function (b) { box.keys().then(function (old) { old.forEach(function (o) { if (o.url.indexOf(name) >= 0) box.delete(o); }); return box.put(url, new Response(b)); }).catch(function () {}); return b; }); });
+    }).then(unpack);
+  }
+  DROIDS.get = function (name) { return ready[name] || Promise.reject(new Error("not loaded")); };
+  function getModels() { var sizes = { "three.pack": [1, 179867], "r1.pack": [2, 883532], "arm.pack": [3, 1581940] }; Object.keys(sizes).forEach(function (n) { ready[n] = take(n, sizes[n]); ready[n].catch(function () {}); }); }
+
+  // ---------- joints ----------
+  var LEG = ["Hip pitch", "Hip roll", "Hip yaw", "Knee", "Ankle pitch", "Ankle roll"], ARMS = ["Shoulder pitch", "Shoulder roll", "Shoulder yaw", "Elbow", "Wrist roll"];
+  // SHOULDER: the controller counts Z from the shoulder, which is this many mm above the table.
+  var GROUPS = [["Head and waist", ["Head pitch", "Head yaw", "Waist roll", "Waist yaw"], [24, 25, 12, 13]], ["Left arm", ARMS, [14, 15, 16, 17, 18]], ["Right arm", ARMS, [19, 20, 21, 22, 23]], ["Left leg", LEG, [0, 1, 2, 3, 4, 5]], ["Right leg", LEG, [6, 7, 8, 9, 10, 11]]];
+  var SHOULDER = 185, CRX = ["Turns the arm", "Leans upper arm", "Swings forearm", "Rolls forearm", "Tilts gripper", "Turns gripper"], FULL = {};
+  function joint(box, k, i, name, more) {
+    var d = document.createElement("div"); d.className = "j"; d.innerHTML = "<span>" + name + '</span><div class="rail"><u hidden></u><i style="left:50%"></i></div><b>--</b>' + (more ? "<em></em><em></em>" : "");
+    d.onpointerenter = function () { DROIDS.mark[k] = i; }; d.onpointerleave = function () { DROIDS.mark[k] = null; }; box.appendChild(d);
+    var e = d.querySelectorAll("em"); return { el: d, zone: d.querySelector("u"), pin: d.querySelector("i"), angle: d.querySelector("b"), heat: e[0], torque: e[1] };
+  }
+  var J = { r1: [], arm: [] };
+  GROUPS.forEach(function (g) { var h = document.createElement("div"); h.className = "sub-h"; h.textContent = g[0]; $("r1-joints").appendChild(h); g[2].forEach(function (i, n) { J.r1[i] = joint($("r1-joints"), "r1", i, g[1][n], true); FULL[i] = (/arm|leg/.test(g[0]) ? g[0].split(" ")[0] + " " + g[1][n].toLowerCase() : g[1][n]); }); });
+  CRX.forEach(function (n, i) { J.arm[i] = joint($("arm-joints"), "arm", i, "J" + (i + 1) + " " + n.charAt(0).toLowerCase() + n.slice(1)); });
+  function joints() {
+    if (!last || document.hidden) return;
+    ["r1", "arm"].forEach(function (k) {
+      var q = poseAt(k), was = poseAt(k, .5), lim = last[k].limits || [], stops = 0; if (!q) return;
+      J[k].forEach(function (r, i) {
+        var l = lim[i] || [-180, 180], u = Math.max(0, Math.min(1, (q[i] - l[0]) / (l[1] - l[0]))), stop = k === "r1" && (u < .02 || u > .98); if (stop) stops++;
+        r.pin.style.left = (u * 100).toFixed(1) + "%"; say(r.angle, num(q[i], k === "r1" ? 1 : 2) + "°"); r.el.classList.toggle("stop", stop); r.el.classList.toggle("moving", last[k].live && Math.abs(q[i] - was[i]) > .25);
+      });
+      if (k === "r1") say($("r1-stops"), stops ? stops + " at a stop" : "");
+    });
+  }
+
+  // ---------- traces: two lanes, each with its own scale ----------
+  var LANES = { r1: [{ key: "charge", name: "Battery", unit: "%", top: 100, line: true }, { key: "r1", name: "Movement", unit: "°/s", min: 20 }],
+    arm: [{ key: "gap", name: "Gripper gap", unit: " mm", min: 80, line: true }, { key: "arm", name: "Movement", unit: "°/s", min: 5 }] };
+  function trace(k, at) {
+    var f = fit($(k + "-trace")), x = f[0], w = f[1], tr = last.trace, n = tr.charge.length, L = 0, R = w, lane = 40, step = (R - L) / n; x.font = '10.5px "IBM Plex Mono", monospace'; x.textBaseline = "alphabetic";
+    LANES[k].forEach(function (d, i) {
+      var v = tr[d.key], top = 13 + i * (lane + 9), base = top + lane - 4, max = d.top || Math.max.apply(null, [d.min].concat(v.map(function (y) { return y || 0; }))), h = lane - 8, Y = function (y) { return base - Math.max(0, Math.min(1, y / max)) * h; };
+      x.strokeStyle = "rgba(" + C.cyan + ",.16)"; x.lineWidth = 1; x.beginPath(); x.moveTo(L, base + .5); x.lineTo(R, base + .5); x.stroke();
+      if (d.line) { var start = null, path = function (a, b) { x.beginPath(); for (var j = a; j < b; j++) x[j === a ? "moveTo" : "lineTo"](L + (j + .5) * step, Y(v[j])); if (b - a === 1) x.lineTo(L + (a + .9) * step, Y(v[a])); };
+        for (var j = 0; j <= n; j++) { if (j < n && v[j] != null) { if (start === null) start = j; } else if (start !== null) { path(start, j); x.strokeStyle = "rgb(" + C.cyan + ")"; x.lineWidth = 2; x.lineJoin = "round"; x.stroke(); x.lineTo(L + (j - .5) * step, base); x.lineTo(L + (start + .5) * step, base); x.fillStyle = "rgba(" + C.cyan + ",.10)"; x.fill(); start = null; } } }
+      else { x.fillStyle = "rgb(" + C.green + ")"; v.forEach(function (y, j) { if (y > .05) { var t = Math.min(Y(y), base - 1.5); x.fillRect(L + j * step + .4, t, Math.max(1.4, step - .9), base - t); } }); }
+      var here = at != null ? v[at] : null; x.textAlign = "left"; x.fillStyle = "rgb(" + C.muted + ")"; x.fillText(d.name, 0, top - 3); x.textAlign = "right"; x.fillStyle = "rgb(" + (here != null ? C.text : C.muted) + ")"; x.fillText(at != null ? (here == null ? "no reading" : num(here, d.unit === "%" ? 0 : 1) + d.unit) : "top " + num(max, 0) + d.unit, R, top - 3);
+    });
+    if (at != null) { x.strokeStyle = "rgba(" + C.text + ",.6)"; x.lineWidth = 1; x.beginPath(); x.moveTo((at + .5) * step, 13); x.lineTo((at + .5) * step, 100); x.stroke(); }
+    x.fillStyle = "rgb(" + C.muted + ")"; x.textAlign = "center"; x.fillText(at != null ? clockOf(tr.first + at * 60) : "last 3 hours", w / 2, 10);
+  }
+  var over = {};
+  function traces() { trace("r1", over.r1); trace("arm", over.arm); }
+  ["r1", "arm"].forEach(function (k) { var c = $(k + "-trace"); c.addEventListener("pointermove", function (e) { if (!last) return; var b = c.getBoundingClientRect(); over[k] = Math.max(0, Math.min(179, Math.floor((e.clientX - b.left) / b.width * 180))); trace(k, over[k]); }); c.addEventListener("pointerleave", function () { over[k] = null; if (last) trace(k); }); });
+
+  // ---------- render ----------
+  var last = null, booted = false, shown = "", lampSeen = {};
+  function age(d) { return d.at ? last.generated_at - d.at : Infinity; }
+  function state(k, d, words, bad) {
+    var p = $(k + "-state"); p.className = d.live ? bad ? "live bad" : "live" : ""; $(k).classList.toggle("away", !d.live); DROIDS.away[k] = !d.live; say($(k + "-name"), d.name || "");
+    say(p.lastChild, d.live ? words : d.at ? "Off since " + dayOf(d.at) + ". This is its last known pose." : "No answer yet");
+  }
+  function humanoid(d) {
+    var t = d.tilt || [0, 0, 0], r = Math.PI / 180, lean = Math.acos(Math.max(-1, Math.min(1, Math.cos(t[0] * r) * Math.cos(t[1] * r)))) / r, b = d.battery, hot = d.heat ? d.heat.indexOf(Math.max.apply(null, d.heat)) : -1, faults = d.fault || [], on = d.live;
+    state("r1", d, (lean < 25 ? "Upright" : lean > 60 ? "Lying down" : "Leaning") + (d.moving ? ", moving" : d.moved && last.generated_at - d.moved < 86400 ? ", last moved " + (last.generated_at - d.moved < 60 ? "just now" : lasting(last.generated_at - d.moved) + " ago") : ", still"));
+    var low = b && on ? (b.charge <= 10 ? "crit" : b.charge <= 20 ? "warn" : "") : "";
+    put($("r1-charge"), b ? '<span class="' + (low ? low + "-text" : "") + '">' + b.charge + "</span><small>%</small>" : "--"); say($("r1-left"), d.left && on ? "battery, about " + hours(d.left) + " left" : "battery");
+    put($("r1-watts"), b && on ? Math.abs(b.watts) + "<small>W</small>" : "--"); say($("r1-watts-k"), b && b.watts < 0 ? "charging" : "power use");
+    put($("r1-hot"), hot >= 0 ? d.heat[hot] + "<small>°C</small>" : "--"); say($("r1-hot-k"), hot >= 0 ? "warmest: " + FULL[hot].toLowerCase() : "warmest motor"); put($("r1-speed"), on ? num(d.speed, d.speed < 10 ? 1 : 0) + "<small>°/s</small>" : "--");
+    J.r1.forEach(function (j, i) { say(j.heat, d.heat ? d.heat[i] + "°C" : ""); j.heat.className = d.heat && d.heat[i] >= 80 ? "crit-text" : d.heat && d.heat[i] >= 60 ? "warn-text" : ""; say(j.torque, faults.indexOf(i) >= 0 ? "fault" : d.torque ? num(d.torque[i], 1) + " Nm" : ""); j.torque.className = faults.indexOf(i) >= 0 ? "crit-text" : ""; });
+    put($("r1-battery"), b ? '<span class="meter" style="margin:3px 0 8px"><i class="' + low + '" style="width:' + b.charge + '%"></i></span>' + row("Charge", b.charge + "%", low && low + "-text") + row(b.watts < 0 ? "Charging with" : "Uses", Math.abs(b.watts) + " W") + row("Voltage", num(b.volts, 1) + " V") + row("Current", num(Math.abs(b.amps), 1) + " A") + row("Warmest cell", Math.max.apply(null, b.heat) + " °C") + row("Health", b.health + "%") + row("Charge cycles", b.cycles) : none("No battery reading yet.")); level($("p-battery"), low);
+    var a = d.accel || [0, 0, 0], up = d.uptime || 0, GREET = { outside: "garage not seen", watching: "watching", paused: "paused", cooldown: "just greeted someone" };
+    put($("r1-body"), d.tilt ? row("Leans", num(lean, 0) + "°") + row("Roll and pitch", num(t[0], 1) + "°  " + num(t[1], 1) + "°") + row("Heading", num(t[2], 1) + "°") + row("Accel., m/s²", a.map(function (v) { return num(v, 1); }).join("  ")) + row("Motor faults", faults.length || "none", faults.length ? "crit-text" : "") + row("Running for", on ? hours(Math.floor(up / 60)) : "off") + (d.greeting ? row("Greetings", GREET[d.greeting] || d.greeting) : row("Machine mode", d.mode == null ? "--" : d.mode)) : none("No reading yet.")); level($("p-body"), faults.length && on ? "crit" : "");
+  }
+  var NAMES = { DIN: "Digital in", DOUT: "Digital out", UI: "User panel in", UO: "User panel out", SI: "Operator in", SO: "Operator out", RI: "Robot in", RO: "Robot out" };
+  function signals(list) {
+    if (!list) return put($("signals"), none("No signals read yet."));
+    put($("signals"), list.map(function (g) { return '<div class="' + (g.n.length > 40 ? "wide" : "") + '"><div class="t"><span>' + (NAMES[g.kind] || g.kind) + '</span><b id="on-' + g.kind + '"></b></div><div class="lamps" data-kind="' + g.kind + '">' + g.n.map(function (n, i) { return '<i data-t="' + esc(g.kind + "[" + n + "]" + (g.label[i] ? " " + g.label[i] : "")) + '"></i>'; }).join("") + "</div></div>"; }).join(""));
+    var all = 0, on = 0;
+    list.forEach(function (g) { var was = lampSeen[g.kind], n = 0, el = $("signals").querySelector('[data-kind="' + g.kind + '"]').children; for (var i = 0; i < g.on.length; i++) { var y = g.on[i] === "1"; if (y) n++; el[i].className = (y ? "on" : "") + (was && was[i] !== g.on[i] ? " new" : ""); } lampSeen[g.kind] = g.on; say($("on-" + g.kind), n + " of " + g.on.length); all += g.on.length; on += n; });
+    say($("sig-n"), on + " of " + all + " on");
+  }
+  function crx(d) {
+    var w = d.world, g = d.grip, on = d.live, s = d.safety || {}, alarms = d.alarms, bad = alarms && alarms.length;
+    state("arm", d, bad ? "Alarm: " + alarms[0] : d.moving ? "Moving" : "Standing still" + (d.moved && last.generated_at - d.moved < 86400 ? ", last moved " + (last.generated_at - d.moved < 60 ? "just now" : lasting(last.generated_at - d.moved) + " ago") : ""), bad);
+    put($("arm-gap"), g ? num(g.width, 1) + "<small>mm</small>" : "--"); say($("arm-gap-k"), g ? "gripper " + (g.holds ? "holds something" : g.width < 1 ? "closed" : "open") : "gripper"); put($("arm-z"), w ? num(w[2] + SHOULDER, 1) + "<small>mm</small>" : "--");
+    say($("arm-doing"), on ? d.control || "--" : "Off"); say($("arm-doing-k"), on ? "in control" : ""); put($("arm-speed"), on ? num(d.speed, 1) + "<small>°/s</small>" : "--"); say($("arm-frame"), w ? "frame " + d.frame + ", tool " + d.tool : "");
+    J.arm.forEach(function (j, i) { var z = (d.reach || [])[i], l = d.limits[i], x = function (v) { return Math.max(0, Math.min(100, (v - l[0]) / (l[1] - l[0]) * 100)); }; j.zone.hidden = !z || z[0] == null; if (z && z[0] != null) { j.zone.style.left = x(z[0]) + "%"; j.zone.style.width = x(z[1]) - x(z[0]) + "%"; j.el.dataset.t = "J" + (i + 1) + " from here: " + num(z[0], 1) + "° to " + num(z[1], 1) + "°|" + [z[2] && "Below that " + z[2] + ".", z[3] && "Above that " + z[3] + "."].filter(Boolean).join(" "); } });
+    put($("arm-xyz"), w ? ["X", "Y", "Z", "W", "P", "R"].map(function (n, i) { return "<div>" + n + "<b>" + num(w[i], 1) + "</b></div>"; }).join("") : "");
+    signals(d.signals);
+    var things = d.things || []; DROIDS.things = things; say($("things-n"), things.length ? things.length + "" : ""); put($("things"), things.length ? things.map(function (o) { return '<div class="thing"><i class="' + (o.round ? "round" : "") + '" style="background:' + (/^#[0-9a-f]{3,8}$/i.test(o.color) ? o.color : "#888") + '"></i><span>' + esc(o.name) + "</span><em>" + (o.held ? "in the gripper" : o.width + "×" + o.thick + "×" + o.tall + " mm") + "</em></div>"; }).join("") : none("Nothing known on the table."));
+    put($("alarms"), (alarms == null ? none("Alarms could not be read.") : bad ? alarms.map(function (a) { return '<div class="now-alarm">' + esc(a) + "</div>"; }).join("") : '<div class="calm">No active alarm</div>') + (d.past || []).map(function (h) { return '<div class="past"><time>' + esc(h[0].replace(/-\d\d (\d\d:\d\d).*/, " $1")) + "</time><span>" + esc(h[1]) + "</span></div>"; }).join("")); level($("p-alarms"), bad ? "crit" : "");
+    put($("arm-grip"), g ? row("Gap", num(g.width, 1) + " mm") + row("Force", g.force + " N") + row("Holds something", g.holds ? "yes" : "no", g.holds ? "ok-text" : "") + row("Busy", g.busy ? "yes" : "no") + row("Status", g.status & ~3 ? "check, code " + g.status : "fine", g.status & ~3 ? "warn-text" : "") + row("Task", d.doing || "none") : none("The gripper does not answer."));
+    put($("arm-safety"), row("Collaborative", s.collaborative === "ENABLE" ? "on" : s.collaborative ? s.collaborative.toLowerCase() : "--", s.collaborative === "ENABLE" ? "ok-text" : "warn-text") + row("Speed limit", s.speed != null ? num(s.speed) + " mm/s" : "--") + row("Force limit", s.force != null ? num(s.force) + " N" : "--") + row("Load", s.mass != null ? num(s.mass, 1) + " kg" : "--") + row("Twin", d.locked ? "locked" : "not locked", d.locked ? "crit-text" : "") + row("Controller", d.edition || "--")); level($("p-safety"), d.locked ? "crit" : "");
+  }
+  function fresh() {
+    if (!last) return; var a = Math.max(0, Date.now() / 1000 - last.generated_at), bad = a > 120;
+    say($("fresh"), "Updated " + (a < 8 ? "just now" : a < 60 ? Math.round(a) + " s ago" : lasting(a) + " ago") + (live ? ", live link" : ", remote link") + (bad ? ". The display is out of date." : "")); $("fresh").className = bad ? "warn-text" : ""; $("dot").style.background = bad ? "var(--amber)" : "var(--green)";
+  }
+  function render(s) {
+    $("gate").hidden = true; feed(s.frames || s); if (s.type === "frames") return;
+    last = s; if (s.assistant !== shown) { shown = s.assistant; document.title = shown + " · Droids"; document.querySelectorAll(".brand-name").forEach(function (e) { e.textContent = shown.toUpperCase(); }); }
+    if (window.Scene) scene(s); humanoid(s.r1); seeing(s.r1, s.generated_at); crx(s.arm); traces();
+    var chips = [], b = s.r1.battery; [s.r1, s.arm].forEach(function (d) { chips.push([d.name + (d.live ? d.moving ? " moving" : " on" : " off"), d.live ? "ok" : ""]); });
+    if (b && s.r1.live && b.charge <= 20) chips.push(["Battery " + b.charge + "%", b.charge <= 10 ? "crit" : "warn"]); if ((s.r1.fault || []).length && s.r1.live) chips.push([s.r1.fault.length + " motor fault" + (s.r1.fault.length > 1 ? "s" : ""), "crit"]); if ((s.arm.alarms || []).length && s.arm.live) chips.push(["Arm alarm", "crit"]);
+    put($("chips"), chips.map(function (c) { return '<span class="chip ' + c[1] + '">' + esc(c[0]) + "</span>"; }).join(""));
+    put($("links"), (s.links || []).map(function (l) { var to = live ? location.protocol + "//" + location.hostname + ":" + l.port + "/" : l.path ? l.path + location.hash : ""; return to ? '<a class="chip" href="' + esc(to) + '">' + esc(l.name) + " display</a>" : ""; }).join(""));
+    var tt = (s.events || []).slice(0, 10).map(function (e) { return dayOf(e.at) + " " + e.text; }).join("   ◆   ") || "News appears here when a robot is switched on, moves, takes hold of something or reports an alarm."; if ($("ticker-text").textContent !== tt) { $("ticker-text").textContent = tt; $("ticker").style.setProperty("--dur", Math.max(30, tt.length / 6) + "s"); }
+    if (!booted) { booted = true; document.body.classList.add("booted"); setTimeout(function () { document.body.classList.remove("booted"); }, 1200); joints(); }
+    fresh();
+  }
+
+  // ---------- what the humanoid sees: a picture a second while it is on. An old one is never left standing. ----------
+  var sightFile = null, sight = { at: 0, url: "", state: "", told: 0, asked: 0, big: false }, SIGHT_WORDS = { wait: "Looking…", busy: "Camera in use", none: "No fresh picture" };
+  function noSight() { if (sight.url) URL.revokeObjectURL(sight.url); sight.url = ""; sight.at = 0; $("r1-seen").removeAttribute("src"); }
+  function seeing(d, now) {
+    var s = d.sight; $("r1-sight").hidden = !(s && d.live); sight.state = s && d.live ? s.state : ""; sight.told = Date.now(); sight.now = now;
+    say($("r1-sight-who"), (d.name || "The robot") + " sees"); $("r1-sight").setAttribute("aria-label", "What " + (d.name || "the robot") + " sees. Click to swap it with the 3D view.");
+    if (sight.state !== "ok") noSight();
+    else if (s.at !== sight.at && sightFile && Date.now() - sight.asked > 8000) {
+      var at = s.at, mine = sight.asked = Date.now(), done = function () { if (sight.asked === mine) sight.asked = 0; };
+      sightFile().then(function (blob) { return new Promise(function (ok, no) { var url = URL.createObjectURL(blob), i = new Image(); i.onload = function () { ok(url); }; i.onerror = function () { URL.revokeObjectURL(url); no(new Error("not a picture")); }; i.src = url; }); })
+        .then(function (url) { if (sight.state !== "ok" || sight.asked !== mine) { URL.revokeObjectURL(url); return; } noSight(); sight.url = url; sight.at = at; $("r1-seen").src = url; sightAge(); }).catch(function () {}).then(done);
+    }
+    sightAge();
+  }
+  function sightAge() {
+    var old = sight.now - sight.at + (Date.now() - sight.told) / 1000, there = !!sight.url && old < 8, box = $("r1-sight");
+    if (sight.url && !there) noSight();
+    $("r1-seen").hidden = !there; $("r1-sight-word").hidden = there; box.classList.toggle("empty", !there); box.classList.toggle("old", there && old >= 4);
+    say($("r1-sight-word"), sight.state === "ok" ? Date.now() - sight.told > 8000 ? SIGHT_WORDS.none : SIGHT_WORDS.wait : SIGHT_WORDS[sight.state] || SIGHT_WORDS.none); say($("r1-sight-age"), there ? old < 4 ? "live" : Math.round(old) + " s ago" : "");
+    $("r1").classList.toggle("swap", there && sight.big); box.setAttribute("aria-pressed", String(there && sight.big));
+  }
+  $("r1-sight").addEventListener("click", function () { if (sight.url && !stacked.matches) { sight.big = !sight.big; sightAge(); } });
+
+  // ---------- hints ----------
+  var tip = $("tip");
+  document.addEventListener("pointerover", function (e) {
+    var t = e.target.closest && e.target.closest("[data-t]"); if (!t) { tip.hidden = true; return; }
+    var x = t.dataset.t.split("|"); tip.innerHTML = "<b>" + esc(x[0]) + "</b>" + esc(x[1] || (t.className.indexOf("on") >= 0 ? "on" : "off")); tip.hidden = false;
+    var b = t.getBoundingClientRect(); tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, b.left)) + "px"; tip.style.top = (b.bottom + tip.offsetHeight + 14 > innerHeight ? b.top - tip.offsetHeight - 8 : b.bottom + 8) + "px";
+  });
+
+  // the takeover scene (scenes.py): its pictures come from this service, or from the folder of the house display
+  var sceneFile = null;
+  function scene(s) { var x = s.scene || {}; Scene.update(x.focus, x, function (what, f) { return sceneFile ? sceneFile(what, f, x.from) : Promise.reject(); }, s.generated_at); }
+  function gate(msg) { $("gate").hidden = false; $("gate-msg").textContent = msg; $("fresh").textContent = msg; }
+  addEventListener("resize", fitStage); fitStage(); tick(); setInterval(tick, 1000); setInterval(sightAge, 1000); setInterval(joints, 200);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (last) traces(); });
+
+  // ---------- data (as on the other displays) ----------
+  // A page nobody can see asks for nothing: the service works harder while someone is watching.
+  var seen = function (fn) { if (!document.hidden) fn(); else document.addEventListener("visibilitychange", function again() { if (document.hidden) return; document.removeEventListener("visibilitychange", again); late = []; fn(); }); };
+  if (live) {
+    getModels();
+    sceneFile = function (what, f) { return Promise.resolve("scene/" + encodeURIComponent(what === "map" ? f.file : f.id + ".jpg") + location.search); };
+    sightFile = function () { return fetch("sight.jpg" + location.search, { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.blob(); }); };
+    var connect = function () {
+      var ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws" + location.search);
+      ws.onmessage = function (m) { var d; try { d = JSON.parse(m.data); } catch (e) { return; } if (d.type === "reload") location.reload(); else if (last || d.type !== "frames") render(d); };
+      var leave = function () { if (document.hidden) ws.close(); };
+      document.addEventListener("visibilitychange", leave);
+      ws.onclose = function () { document.removeEventListener("visibilitychange", leave); setTimeout(function () { seen(connect); }, document.hidden ? 0 : 3000); };
+    };
+    connect();
+  } else {
+    // Remote: an AES-GCM encrypted, gzipped snapshot. The key is in the #fragment, which the browser never sends.
+    var m = /(?:^|[#&])k=([A-Za-z0-9_-]+)/.exec(location.hash);
+    if (!m) { gate("This display needs its private link (with #k=…)."); return; }
+    if (!window.crypto || !crypto.subtle) { gate("This browser can't decrypt the display (needs HTTPS)."); return; }
+    if (!window.DecompressionStream) { gate("This browser is too old for the display. Update it, or use another one."); return; }
+    getModels();
+    var b64 = function (s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); };
+    var keyP = crypto.subtle.importKey("raw", b64(m[1]), "AES-GCM", false, ["decrypt"]), tag = null;
+    var sealed = function (file) {
+      return fetch(file + "?t=" + Date.now(), { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function (box) { return keyP.then(function (k) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(box.iv) }, k, b64(box.ct)); }); }); };
+    sceneFile = function (what, f, from) {
+      return !from ? Promise.reject() : sealed(from + (what === "map" ? "map.enc" : "shot-" + f.slot + ".enc")).then(function (buf) { return URL.createObjectURL(new Blob([buf])); }); };
+    sightFile = function () { return sealed("sight.enc").then(function (buf) { return new Blob([buf], { type: "image/jpeg" }); }); };
+    var pull = function () {
+      var began = Date.now();
+      fetch("status.enc?t=" + began, { cache: "no-store" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function (box) { if (box.iv === tag) return null; return keyP.then(function (k) { return crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(box.iv) }, k, b64(box.ct)); })
+          .then(function (buf) { tag = box.iv; return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).json(); }).then(render); })
+        .catch(function (e) { if (!last) gate(e && e.name === "OperationError" ? "The key in this link doesn't match." : "No data yet (" + (e && e.message) + ")."); })
+        .then(function () { setTimeout(function () { seen(pull); }, Math.max(150, 800 - (Date.now() - began))); });
+    };
+    pull();
+    var ver = null, checkVersion = function () { if (document.hidden) return; fetch("version.txt?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (t) { if (!t) return; t = t.trim(); if (ver === null) ver = t; else if (t !== ver) location.reload(); }).catch(function () {}); };
+    checkVersion(); setInterval(checkVersion, 60000);
+  }
+})();
+</script>
+<script type="module">
+// The two robots in 3D. Unitree's, FANUC's and OnRobot's own models with fewer triangles, see licenses.txt.
+const D = window.DROIDS, hint = (id, text) => { const box = document.getElementById(id); let p = box.querySelector(".none"); if (!text) return p?.remove(); if (!p) { p = document.createElement("p"); p.className = "none"; box.append(p); } p.textContent = text; };
+const both = ["r1-stage", "arm-stage"]; both.forEach((id) => hint(id, "Loading the 3D model…"));
+const script = (text) => URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+let T, parts;
+try {
+  const [core, main, list] = (await (await D.get("three.pack")).text()).split("/*--next file--*/"), base = script(core);
+  [T, { parts }] = await Promise.all([import(script(main.replaceAll("./three.core.min.js", base))), import(script(list))]);
+} catch (e) { both.forEach((id) => hint(id, "The 3D view could not be loaded.")); throw e; }
+const rad = T.MathUtils.degToRad, calm = matchMedia("(prefers-reduced-motion: reduce)").matches, stages = [];
+
+// ---- what both stand on: the ringed platform, the light, a camera that swings slowly until you take it
+function stage(host, { size, yaw, tilt, swing, high, ring }) {
+  const renderer = new T.WebGLRenderer({ antialias: true, alpha: true }), scene = new T.Scene(), body = new T.Group();
+  const flat = (shape, opacity, color = 0x6ed6ff) => { const m = new T.Mesh(shape, new T.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: T.DoubleSide })); m.scale.setScalar(ring); scene.add(m); return m; };
+  for (const [r, w, o] of [[230, 2, .28], [410, 3, .55], [480, 1.5, .25], [700, 1.5, .14]]) flat(new T.RingGeometry(r, r + w, 160), o);
+  const ticks = [];
+  for (let i = 0; i < 72; i++) { const a = i * Math.PI / 36, l = i % 6 ? 10 : 26, c = Math.cos(a), s = Math.sin(a); ticks.push(c * (455 - l), s * (455 - l), 0, c * 455, s * 455, 0); }
+  const marks = new T.LineSegments(new T.BufferGeometry().setAttribute("position", new T.Float32BufferAttribute(ticks, 3)), new T.LineBasicMaterial({ color: 0x6ed6ff, transparent: true, opacity: .5 }));
+  marks.scale.setScalar(ring);
+  const paint = document.createElement("canvas"), ink = paint.getContext("2d"); paint.width = paint.height = 128;
+  const glow = ink.createRadialGradient(64, 64, 0, 64, 64, 64); glow.addColorStop(0, "rgba(89,220,238,.34)"); glow.addColorStop(1, "rgba(89,220,238,0)"); ink.fillStyle = glow; ink.fillRect(0, 0, 128, 128);
+  const light = flat(new T.PlaneGeometry(1500, 1500), 1, 0xffffff); light.material.map = new T.CanvasTexture(paint); light.position.z = -1;
+  scene.add(marks, body, new T.HemisphereLight(0xdff4ff, 0x2c4a5a, 1.5));
+  for (const [color, power, ...at] of [[0xffffff, 2.3, 3, -2.5, 6], [0x8fdcff, 2.2, -3, 2, 3], [0x7dffe9, .8, -2, -3, 1]]) { const lamp = new T.DirectionalLight(color, power); lamp.position.set(...at); scene.add(lamp); }
+  const cam = new T.PerspectiveCamera(26, 1, 50, 20000), aim = new T.Vector3(0, 0, high), me = { scene, body, goal: aim.clone(), size, now: size, step: null };
+  cam.up.set(0, 0, 1);
+  let from = null, own = false; const mid = yaw;
+  me.paint = (t) => {
+    const w = host.clientWidth, h = host.clientHeight; if (!w || !h) return;
+    if (host.getBoundingClientRect().bottom < 0 || host.getBoundingClientRect().top > innerHeight) return;
+    const sharp = Math.min(2, devicePixelRatio) * Math.max(.5, Math.min(2, D.scale));
+    if (me.w !== w || me.h !== h || me.sharp !== sharp) { renderer.setPixelRatio(sharp); renderer.setSize(w, h, false); Object.assign(me, { w, h, sharp }); }
+    me.step(t);
+    if (!own && !calm) yaw = mid + swing * Math.sin(t / 7000);
+    aim.lerp(me.goal, .1); me.now += (me.size - me.now) * .1;
+    cam.aspect = w / h; const far = me.now * 2.75 * Math.max(1, .86 / cam.aspect);
+    cam.position.set(Math.cos(yaw) * Math.cos(tilt), Math.sin(yaw) * Math.cos(tilt), Math.sin(tilt)).multiplyScalar(far).add(aim); cam.lookAt(aim); cam.updateProjectionMatrix();
+    renderer.render(scene, cam);
+  };
+  host.addEventListener("pointerdown", (e) => { from = [e.clientX, e.clientY, yaw, tilt]; own = true; host.setPointerCapture(e.pointerId); });
+  host.addEventListener("pointermove", (e) => { if (!from) return; yaw = from[2] - (e.clientX - from[0]) / 160; if (e.pointerType === "mouse") tilt = Math.max(.02, Math.min(1.45, from[3] + (e.clientY - from[1]) / 200)); });
+  for (const over of ["pointerup", "pointercancel"]) host.addEventListener(over, () => (from = null));
+  host.addEventListener("dblclick", () => (own = false));
+  host.prepend(renderer.domElement);
+  return me;
+}
+// Follows the played pose without jumps: a robot that was asked only now and then, or was just switched on, glides to where it is.
+const follow = (key) => { let q = null; return () => { const p = D.pose(key); if (!p) return null; q = q ? q.map((v, i) => Math.abs(p[i] - v) < .02 ? p[i] : v + (p[i] - v) * .45) : p.slice(); return q; }; };
+
+// ---- the humanoid
+async function humanoid() {
+  const LOOKS = [[0xc9e7f4, .16, .38], [0x35566b, .35, .36], [0x16293a, .3, .38], [0x6f93a6, .6, .28], [0x07141e, .25, .16]];
+  const buffer = await (await D.get("r1.pack")).arrayBuffer(), n = new DataView(buffer).getUint32(0, true), info = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, n)));
+  const s = stage(document.getElementById("r1-stage"), { size: 1240, yaw: .35, tilt: .14, swing: .5, high: 620, ring: 1 });
+  let at = 4 + n; const even = (bytes) => { const from = at; at += bytes + bytes % 4; return from; };
+  const axes = [], skins = info.links.map(() => []), boxes = [];
+  const links = info.links.map((l, i) => { const fixed = new T.Group(), joint = new T.Group(); fixed.position.set(...l.at); fixed.quaternion.set(l.turn[1], l.turn[2], l.turn[3], l.turn[0]); fixed.add(joint); axes[i] = l.axis && new T.Vector3(...l.axis); return { fixed, joint }; });
+  info.links.forEach((l, i) => (i ? links[l.parent].joint : s.body).add(links[i].fixed));
+  for (const [link, look, points, faces] of info.parts) {
+    const spots = new Int16Array(buffer, even(points * 6), points * 3), shape = new T.BufferGeometry();
+    shape.setAttribute("position", new T.BufferAttribute(Float32Array.from(spots, (v) => v / info.unit), 3));
+    shape.setAttribute("normal", new T.InterleavedBufferAttribute(new T.InterleavedBuffer(new Int8Array(buffer, even(points * 4), points * 4), 4), 3, 0, true));
+    shape.setIndex(new T.BufferAttribute(new Uint16Array(buffer, even(faces * 6), faces * 3), 1)); shape.computeBoundingBox();
+    const [color, metalness, roughness] = LOOKS[look], m = new T.Mesh(shape, new T.MeshStandardMaterial({ color, metalness, roughness })); links[link].joint.add(m); skins[link].push(m.material);
+    const { min, max } = shape.boundingBox; for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) boxes.push([link, new T.Vector3(x, y, z)]);
+  }
+  const eyes = [-1, 1].map((side) => { const eye = new T.Mesh(new T.CircleGeometry(4.5, 24), new T.MeshBasicMaterial({ color: 0x6bffe9 })); eye.position.set(86, 30 * side, -27); eye.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), new T.Vector3(1, .35 * side, -.23).normalize()); links[26].joint.add(eye); return eye; });
+  const spot = new T.Vector3(), low = new T.Vector3(), top = new T.Vector3(), pose = follow("r1"); let was = "", marked = null, first = true;
+  s.step = () => {
+    const q = pose(); if (!q) return; const key = q.join();
+    for (const eye of eyes) eye.visible = !D.away.r1;
+    if (marked !== D.mark.r1) { marked = D.mark.r1; skins.forEach((list, i) => list.forEach((m) => m.emissive.setHex(marked != null && i === marked + 1 ? 0x0f6c8c : 0))); }
+    if (key === was) return; was = key;
+    for (let i = 1; i < links.length; i++) links[i].joint.quaternion.setFromAxisAngle(axes[i], rad(q[i - 1]));
+    s.body.rotation.set(rad(q[26]), rad(q[27]), 0, "ZYX"); s.body.position.set(0, 0, 0); s.body.updateMatrixWorld(true);      // its heading drifts, so it always faces the same way
+    low.setScalar(Infinity); top.setScalar(-Infinity);
+    for (const [link, corner] of boxes) { links[link].joint.localToWorld(spot.copy(corner)); low.min(spot); top.max(spot); }
+    s.body.position.set(-(low.x + top.x) / 2, -(low.y + top.y) / 2, 5 - low.z); s.goal.set(0, 0, (top.z - low.z) / 2);         // its lowest point on the floor
+    s.size = Math.max(760, Math.hypot(top.x - low.x, top.y - low.y) * .74, (top.z - low.z) * 1.02); if (first) { first = false; s.now = s.size; }
+  };
+  return s;
+}
+
+// ---- the arm: millimeters, Z up. What lies on the table stands around it, and the tool draws its path in the air.
+async function arm() {
+  const SHELL = 0xc9e7f4, PALETTE = [[0x3d5a6c, 0x7fa0b2, 0xa9c6d4, 0x142736, 0x24404f], [SHELL, 0x59be42], [SHELL], [SHELL, 0x59be42], [0xd21c25, SHELL, 0x142736], [SHELL, 0x62ca4a], [0x8fb0c0, 0x142736]];
+  const OFFSETS = [[0, 0, 185], [0, 0, 0], [0, 0, 410], [0, 0, 0], [430, 0, 0], [0, -130, 0]], AXES = [[0, 0, 1], [0, 1, 0], [0, -1, 0], [-1, 0, 0], [0, -1, 0], [-1, 0, 0]].map((a) => new T.Vector3(...a));
+  const buffer = await (await D.get("arm.pack")).arrayBuffer();
+  const s = stage(document.getElementById("arm-stage"), { size: 1060, yaw: .55, tilt: .3, swing: .45, high: 330, ring: 1.05 }), links = [s.body];
+  for (const o of OFFSETS) { const joint = new T.Group(); joint.position.set(...o); links.at(-1).add(joint); links.push(joint); }
+  const flange = new T.Group(), tool = new T.Group(); flange.position.x = 145; flange.rotation.set(Math.PI, -Math.PI / 2, 0, "ZYX"); links[6].add(flange); tool.rotation.z = Math.PI / 2; flange.add(tool);
+  const jaws = [-1, 1].map((side) => { const jaw = new T.Group(), tip = new T.Group(); if (side < 0) jaw.rotation.z = Math.PI; jaw.position.z = 112.99; tip.rotation.z = Math.PI; jaw.add(tip); tool.add(jaw); return { jaw, tip }; });
+  const skins = links.map(() => []);
+  for (const [label, color, n, k, scale, p, i, m] of parts) {
+    const short = new Int16Array(buffer, p, 3 * n), small = new Int8Array(buffer, m, 3 * n), position = new Float32Array(3 * n), normal = new Float32Array(3 * n), shape = new T.BufferGeometry();
+    for (let v = 0; v < n; v++) for (let c = 0; c < 3; c++) { position[v * 3 + c] = short[c * n + v] * scale; normal[v * 3 + c] = small[c * n + v] / 127; }
+    shape.setAttribute("position", new T.BufferAttribute(position, 3)); shape.setAttribute("normal", new T.BufferAttribute(normal, 3)); shape.setIndex(new T.BufferAttribute(new Uint16Array(buffer, i, k), 1));
+    const joint = typeof label === "number", mesh = new T.Mesh(shape, new T.MeshStandardMaterial({ color: joint ? PALETTE[label][color] : "#" + color, roughness: label === "pad" ? .78 : .4, metalness: label === 0 || label === 6 ? .3 : .14 }));
+    if (joint) { links[label].add(mesh); skins[label].push(mesh.material); }
+    else if (label === "finger" || label === "pad") { if (label === "finger") mesh.rotation.set(Math.PI, -Math.PI / 2, 0, "ZYX"); jaws.forEach(({ jaw, tip }, j) => (label === "pad" ? tip : jaw).add(j ? mesh : mesh.clone())); }
+    else { mesh.position.z = 13.94; tool.add(mesh); }
+  }
+  const N = 260, path = new Float32Array(N * 3), tint = new Float32Array(N * 3), trail = []; const line = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ vertexColors: true, transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
+  line.geometry.setAttribute("position", new T.BufferAttribute(path, 3)); line.geometry.setAttribute("color", new T.BufferAttribute(tint, 3)); line.frustumCulled = false; s.scene.add(line);
+  const things = new T.Group(); s.scene.add(things); let laid = "", was = "", marked = null; const point = new T.Vector3(), pose = follow("arm");
+  const lay = (list) => {
+    const key = JSON.stringify(list.map((o) => [o.x, o.y, o.up, o.angle, o.width, o.thick, o.tall, o.round, o.color])); if (key === laid) return; laid = key;
+    for (const g of [...things.children]) { g.traverse((m) => { m.geometry?.dispose(); m.material?.dispose(); }); things.remove(g); }
+    for (const o of list) {
+      if (![o.x, o.y, o.width, o.thick, o.tall].every(Number.isFinite)) continue;
+      const shape = o.round ? new T.CylinderGeometry(o.width / 2, o.width / 2, o.tall, 40).rotateX(Math.PI / 2) : new T.BoxGeometry(o.thick, o.width, o.tall), g = new T.Group();
+      g.add(new T.Mesh(shape, new T.MeshStandardMaterial({ color: o.color || "#888", roughness: .6 })), new T.LineSegments(new T.EdgesGeometry(shape, 30), new T.LineBasicMaterial({ color: 0x6ed6ff, transparent: true, opacity: .7 })));
+      g.position.set(o.x, o.y, o.tall / 2 + (o.up || 0)); g.rotation.z = rad(o.angle || 0); things.add(g);
+    }
+  };
+  s.step = (t) => {
+    lay(D.things || []); const q = pose(); if (!q) return;
+    if (marked !== D.mark.arm) { marked = D.mark.arm; skins.forEach((list, i) => list.forEach((m) => m.emissive.setHex(marked != null && i === marked + 1 ? 0x0f6c8c : 0))); }
+    const key = q.join();
+    if (key !== was) {
+      was = key; for (let i = 0; i < 6; i++) links[i + 1].quaternion.setFromAxisAngle(AXES[i], rad(i === 2 ? q[2] + q[1] : q[i]));       // FANUC counts J3 from the horizon
+      jaws[1].jaw.position.x = Math.max(33, Math.min(71, q[6])) / 2 - 5; jaws[0].jaw.position.x = -jaws[1].jaw.position.x;
+      s.body.updateMatrixWorld(true); flange.localToWorld(point.set(0, 0, 160)); const p = trail.at(-1);
+      if (!p || Math.hypot(p[1] - point.x, p[2] - point.y, p[3] - point.z) > 3) trail.push([t, point.x, point.y, point.z]); D.tip = point.toArray();
+      const out = Math.hypot(point.x, point.y); s.goal.set(point.x * .4, point.y * .4, Math.max(300, point.z * .45)); s.size = Math.max(960, out + 330, point.z * 1.15);      // all of it stays in view
+    }
+    while (trail.length > N || trail.length && t - trail[0][0] > 60000) trail.shift();
+    trail.forEach((p, i) => { path.set(p.slice(1), i * 3); const a = Math.max(0, 1 - (t - p[0]) / 60000) ** 1.4; tint.set([.3 * a, .95 * a, .8 * a], i * 3); });
+    line.geometry.setDrawRange(0, trail.length); line.geometry.attributes.position.needsUpdate = line.geometry.attributes.color.needsUpdate = true;
+  };
+  return s;
+}
+
+for (const [id, make] of [["r1-stage", humanoid], ["arm-stage", arm]])
+  make().then((s) => { stages.push(s); hint(id); }).catch((e) => { hint(id, "The 3D view could not be shown in this browser."); console.warn("3D:", e); });
+let before = 0;
+requestAnimationFrame(function loop(t) { requestAnimationFrame(loop); if (document.hidden || t - before < 30) return; before = t; for (const s of stages) s.paint(t); });      // 30 pictures a second are enough
+D.stages = stages;
+</script>
+</body>
+</html>

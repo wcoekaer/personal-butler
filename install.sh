@@ -8,6 +8,7 @@
 #   ./install.sh homekit-watchdog  # restarts the bridge when it dies or goes quiet (part of homekit-bridge)
 #   ./install.sh netwatch   # network display (LaunchAgent); run again after changing its settings or code
 #   ./install.sh minions    # minions display: your Claude and Codex sessions (LaunchAgent); again after a change
+#   ./install.sh droids     # droids display: your robots, live and in 3D (LaunchAgent); again after a change
 #   ./install.sh restart    # restart whichever is installed (after editing config.yaml)
 #   ./install.sh status
 #   ./install.sh uninstall
@@ -29,6 +30,8 @@ NW_LABEL="com.jarvis.netwatch"
 NW_PLIST="$HOME/Library/LaunchAgents/$NW_LABEL.plist"
 MN_LABEL="com.jarvis.minions"
 MN_PLIST="$HOME/Library/LaunchAgents/$MN_LABEL.plist"
+DR_LABEL="com.jarvis.droids"
+DR_PLIST="$HOME/Library/LaunchAgents/$DR_LABEL.plist"
 
 install_homekit_watchdog() {
     # Long-running: watches homekit/bridge/heartbeat and restarts the bridge app (see the script).
@@ -62,7 +65,7 @@ EOF
 }
 
 install_display() {
-    # Long-running: a display with a service of its own (netwatch/, minions/). Separate from the Jarvis service.
+    # Long-running: a display with a service of its own (netwatch/, minions/, droids/). Separate from the Jarvis service.
     local module="$1" label="$2" plist="$3" what="$4"
     ensure_venv
     ( cd "$DIR" && "$PY" - "$module" <<EOF
@@ -258,6 +261,9 @@ EOF
     minions)
         install_display minions "$MN_LABEL" "$MN_PLIST" minions
         ;;
+    droids)
+        install_display droids "$DR_LABEL" "$DR_PLIST" droids
+        ;;
     restart)
         if [ -f "$DAEMON_PLIST" ]; then sudo launchctl kickstart -k "system/$LABEL"
         elif [ -f "$AGENT_PLIST" ]; then launchctl kickstart -k "gui/$(id -u)/$LABEL"
@@ -279,6 +285,7 @@ EOF
         if [ -f "$HKW_PLIST" ]; then launchctl bootout "gui/$(id -u)/$HKW_LABEL" 2>/dev/null || true; rm -f "$HKW_PLIST"; fi
         if [ -f "$NW_PLIST" ]; then launchctl bootout "gui/$(id -u)/$NW_LABEL" 2>/dev/null || true; rm -f "$NW_PLIST"; fi
         if [ -f "$MN_PLIST" ]; then launchctl bootout "gui/$(id -u)/$MN_LABEL" 2>/dev/null || true; rm -f "$MN_PLIST"; fi
+        if [ -f "$DR_PLIST" ]; then launchctl bootout "gui/$(id -u)/$DR_LABEL" 2>/dev/null || true; rm -f "$DR_PLIST"; fi
         echo "uninstalled"
         ;;
     *)

@@ -573,6 +573,27 @@ minions:
     identity: ~/.ssh/id_ed25519
     path: /var/www/example/minions
 
+# Droids display: a fourth wall display, for a humanoid (Unitree R1) and a robot arm (FANUC CRX), live and in 3D (the droids/ folder).
+# A service of its own: ./install.sh droids. Read only. README section 10 describes what the reader has to answer.
+# HUD_TOKEN and HUD_REMOTE_KEY are shared with the other displays.
+droids:
+  enabled: false
+  port: 8795
+  r1:
+    name: Humanoid
+    reader: [/usr/bin/ssh, -T, -q, -oBatchMode=yes, -oConnectTimeout=8, robot.example.com, robot-reader/reader]    # answers each ? with a line of JSON
+    # camera: [/usr/bin/ssh, -T, -q, -oBatchMode=yes, -oConnectTimeout=8, robot.example.com, robot-reader/camera]   # what it sees: answers each ? with a JPEG (README section 10)
+    # greeting_file: ~/greetings/state.json    # a greeting service's {"state": "watching", "at": <time>}, shown under Body
+  arm:
+    name: Robot arm
+    url: http://127.0.0.1:8765     # a digital twin with /state, as for robot below
+  # watched_seconds: 1 / idle_seconds: 30      # how often the page is uploaded
+  remote:                          # a web folder of its own, beside the other displays'
+    enabled: false
+    host: www.example.com
+    identity: ~/.ssh/id_ed25519
+    path: /var/www/example/droids
+
 # A robot arm on the display, under Atmosphere: a small 3D drawing in its present pose, and its status. It is read from a digital twin,
 # a web app whose /state gives the pose, alarms, signals and gripper (README section 10). Read only: Jarvis never moves it.
 # robot:
